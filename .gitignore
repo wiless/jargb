@@ -1,0 +1,14 @@
+# Local debug tools, captures, and raw hardware backups
+debug/
+*.bin
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Go build outputs
+go/bin/
+go/jargb
+
+# OS
+.DS_Store
