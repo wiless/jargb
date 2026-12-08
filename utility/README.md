@@ -40,7 +40,9 @@ At runtime, `jargb_tray` resolves the executable in the following order:
 - Python 3.9+
 - `PySide6` (Qt6 Widgets & QtDBus)
   - Arch Linux: `sudo pacman -S pyside6`
-  - pip: `pip install PySide6`
+  - Fedora: `sudo dnf install python3-pyside6`
+  - Ubuntu / Debian: `sudo apt install python3-pyside6.qtwidgets python3-pyside6.qtdbus`
+  - pip / venv: `pip install -r utility/requirements.txt`
 
 ### 3. Linux HID Permissions (`udev`)
 
@@ -107,6 +109,7 @@ X-KDE-autostart-after=panel
 ```text
 utility/
 ├── README.md
+├── requirements.txt          # Python dependency (PySide6)
 ├── kde_tray_app.py           # Executable entrypoint
 ├── jargb_tray/
 │   ├── cli_runner.py         # Binary discovery, CLI args, profile listing

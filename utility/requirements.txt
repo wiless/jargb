@@ -1,0 +1,2 @@
+# Qt6 bindings (QtWidgets + QtDBus) for the KDE Plasma system tray utility
+PySide6>=6.5
