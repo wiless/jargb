@@ -119,14 +119,6 @@ go build -o ../bin/mqtt-jargb ./cmd/mqtt-jargb
 ../bin/jargb -p three-sets
 ```
 
-## KDE Plasma System Tray Utility
-
-A PySide6 KDE system tray controller with live brightness/speed/direction adjustments and automatic profile switching for **Monitor Display OFF**, **Screen Locked**, **Music Playing**, and **Screen Unlocked** lives in `utility/`. See [utility/README.md](utility/README.md) for dependencies and setup.
-
-```bash
-./utility/kde_tray_app.py
-```
-
 ### Use as a Go Library
 
 ```go
@@ -173,6 +165,18 @@ func main() {
 	}
 }
 ```
+
+## KDE Plasma System Tray Utility
+
+A PySide6 KDE system tray controller with live brightness/speed/direction adjustments and automatic profile switching for **Monitor Display OFF**, **Screen Locked**, **Music Playing**, and **Screen Unlocked** lives in `utility/`. See [utility/README.md](utility/README.md) for dependencies and setup.
+
+```bash
+./utility/kde_tray_app.py
+```
+
+| Lighting & Profiles | State Automation |
+|---|---|
+| ![Lighting & Profiles](assets/tray-lighting.png) | ![State Automation](assets/tray-automation.png) |
 
 ## Protocol Summary (`0db0:0076`)
 

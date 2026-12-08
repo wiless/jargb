@@ -2,6 +2,12 @@
 
 A PySide6 (Qt6) system tray utility for KDE Plasma (Wayland & X11) to control MSI Mystic Light (`0db0:0076`) lighting and automatically switch profiles based on desktop state.
 
+## Screenshots
+
+| Lighting & Profiles | State Automation |
+|---|---|
+| ![Lighting & Profiles](../assets/tray-lighting.png) | ![State Automation](../assets/tray-automation.png) |
+
 ## Dependencies
 
 ### 1. `jargb` Binary (Primary Backend)
