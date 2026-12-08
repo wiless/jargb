@@ -9,6 +9,7 @@ Both CLIs support **OpenRGB-compatible flags** (`-l`, `-ld`, `-lp`, `-d`, `-z`, 
 * **OpenRGB detector quirk:** MSI 800-series boards expose USB VID:PID **`0db0:0076`** (with the board code such as `7E81...` in the USB serial string), not legacy `1462:7E81`. In OpenRGB's *Supported Devices*, the detector that actually matches `0db0:0076` is **`MSI Mystic Light X870`** (not `MSI Mystic Light MS_7E81` or `MSI Mystic Light Common`).
 * **Missing hardware modes in OpenRGB:** OpenRGB's `MSIMotherboard761Controller` currently exposes only **`Direct` (`0x09`)** mode. Starting OpenRGB switches Feature Report `0x50` into `0x09` (RAM-only), making it impossible to return to built-in MCU animations without rebooting.
 * **`jargb`** writes Feature Report `0x50` (290 bytes) directly over `/dev/hidraw*`, restoring independent per-header hardware animations with **no background daemon** and **zero CPU overhead**.
+* For the full reverse-engineering writeup (why OpenRGB misses hardware modes, Feature Report `0x50` bitfield decoding, firmware mode probing, and upstream notes), see **[RESEARCH.md](RESEARCH.md)**.
 
 ## Repository Layout
 
@@ -16,6 +17,7 @@ Both CLIs support **OpenRGB-compatible flags** (`-l`, `-ld`, `-lp`, `-d`, `-z`, 
 .
 ├── LICENSE                     # MIT License
 ├── README.md
+├── RESEARCH.md                 # Reverse-engineering notes & OpenRGB analysis
 ├── presets/
 │   ├── chase-blue.json         # Example blue meteor profile
 │   ├── chase-cyan.json         # Example cyan meteor profile
