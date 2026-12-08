@@ -1,4 +1,4 @@
-module github.com/wilessbytes/jargb/go
+module github.com/wiless/jargb/go
 
 go 1.25.0
 

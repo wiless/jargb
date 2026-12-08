@@ -100,7 +100,7 @@ func main() {
 	clientID := flag.String("client-id", envStr("MQTT_CLIENT_ID", "mqtt-jargb-"+SanitizeID(hostname)), "MQTT client ID (env: MQTT_CLIENT_ID)")
 	discoveryPrefix := flag.String("discovery-prefix", envStr("MQTT_DISCOVERY_PREFIX", "homeassistant"), "Home Assistant MQTT discovery prefix (env: MQTT_DISCOVERY_PREFIX)")
 	baseTopic := flag.String("base-topic", envStr("MQTT_BASE_TOPIC", "jargb"), "Base MQTT topic prefix (env: MQTT_BASE_TOPIC)")
-	jargbBin := flag.String("jargb-bin", envStr("JARGB_BIN", "/home/ssk/bin/jargb"), "Path to jargb binary (env: JARGB_BIN)")
+	jargbBin := flag.String("jargb-bin", envStr("JARGB_BIN", "jargb"), "Path to jargb binary (env: JARGB_BIN)")
 	deviceSel := flag.String("device", envStr("JARGB_DEVICE", ""), "Device selector passed to jargb -d (env: JARGB_DEVICE)")
 	deviceID := flag.String("device-id", envStr("MQTT_DEVICE_ID", ""), "Override MQTT/HA device ID (env: MQTT_DEVICE_ID)")
 	deviceName := flag.String("device-name", envStr("MQTT_DEVICE_NAME", ""), "Override HA device display name (env: MQTT_DEVICE_NAME)")

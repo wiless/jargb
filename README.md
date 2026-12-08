@@ -1,6 +1,6 @@
 # jargb — Native Hardware RGB Controller for MSI `0db0:0076` (800-Series / JARGB_V2)
 
-Zero-dependency **Python** and **Go** tools + Go library for controlling native MCU hardware lighting effects on MSI 800-series motherboards with the **`0db0:0076`** USB HID Mystic Light controller (tested live on **MSI B850M GAMING PLUS WIFI6E (`MS-7E81`)** on Linux).
+Zero-dependency **Python** and **Go** tools, a reusable **Go library**, a **Home Assistant MQTT bridge**, and a **KDE Plasma system tray utility** for controlling native MCU hardware lighting effects on MSI 800-series motherboards with the **`0db0:0076`** USB HID Mystic Light controller (tested live on **MSI B850M GAMING PLUS WIFI6E (`MS-7E81`)** on Linux).
 
 Both CLIs support **OpenRGB-compatible flags** (`-l`, `-ld`, `-lp`, `-d`, `-z`, `-m`, `-c`, `-b`, `-s`, `-sz`, `-p`, `-sp`), repeatable per-zone blocks in a single command, portable JSON profiles, and **volatile RAM-only writes by default** (`--persist` is opt-in).
 
@@ -17,14 +17,23 @@ Both CLIs support **OpenRGB-compatible flags** (`-l`, `-ld`, `-lp`, `-d`, `-z`, 
 ├── LICENSE                     # MIT License
 ├── README.md
 ├── presets/
+│   ├── chase-blue.json         # Example blue meteor profile
+│   ├── chase-cyan.json         # Example cyan meteor profile
 │   └── three-sets.json         # Example portable 3-header profile
 ├── python/
 │   ├── jargb.py                # Standalone OpenRGB-compatible Python 3 CLI & module
 │   └── test_jargb.py           # Unit tests
-└── go/
-    ├── go.mod
-    ├── pkg/mysticlight/        # Reusable zero-dependency Go library + tests
-    └── cmd/jargb/              # OpenRGB-compatible Go CLI
+├── go/
+│   ├── README.md               # Go library, CLI, and MQTT bridge documentation
+│   ├── go.mod
+│   ├── pkg/mysticlight/        # Reusable zero-dependency Go library + GoDoc & tests
+│   ├── cmd/jargb/              # OpenRGB-compatible Go CLI
+│   └── cmd/mqtt-jargb/         # Home Assistant MQTT Discovery bridge
+└── utility/
+    ├── README.md               # KDE tray utility documentation & binary dependencies
+    ├── kde_tray_app.py         # KDE Plasma system tray launcher (PySide6)
+    ├── jargb_tray/             # Modular tray UI, D-Bus/DRM state automation & runner
+    └── tests/                  # Headless unit tests
 ```
 
 *(Local exploration scripts and raw `.bin` captures belong in `debug/`, which is excluded via `.gitignore`.)*
@@ -93,20 +102,29 @@ Requires Python 3.9+ (standard library only, no `pip install` needed).
 python3 -m unittest discover -s python -v
 ```
 
-## Go Package & CLI Usage
+## Go Package, CLI & Home Assistant MQTT Bridge
 
-Requires Go 1.22+ (zero external dependencies, no cgo).
+Requires Go 1.25+ (`pkg/mysticlight` and `cmd/jargb` have zero external dependencies and no cgo). See [go/README.md](go/README.md) for full Go package documentation, `pkg.go.dev` / `go doc` details, and `mqtt-jargb` Home Assistant MQTT Discovery setup.
 
 ### Build & Run Go CLI
 
 ```bash
 cd go
 go test -v ./...
-go build -o bin/jargb ./cmd/jargb
+go build -o ../bin/jargb ./cmd/jargb
+go build -o ../bin/mqtt-jargb ./cmd/mqtt-jargb
 
-./bin/jargb -ld
-./bin/jargb -z jargb1 -m breathing -c 00aaff -z jargb2 -m wave -z jargb3 -m meteor -c ff00ff
-./bin/jargb -p three-sets
+../bin/jargb -ld
+../bin/jargb -z jargb1 -m breathing -c 00aaff -z jargb2 -m wave -z jargb3 -m meteor -c ff00ff
+../bin/jargb -p three-sets
+```
+
+## KDE Plasma System Tray Utility
+
+A PySide6 KDE system tray controller with live brightness/speed/direction adjustments and automatic profile switching for **Monitor Display OFF**, **Screen Locked**, **Music Playing**, and **Screen Unlocked** lives in `utility/`. See [utility/README.md](utility/README.md) for dependencies and setup.
+
+```bash
+./utility/kde_tray_app.py
 ```
 
 ### Use as a Go Library
@@ -117,7 +135,7 @@ package main
 import (
 	"log"
 
-	"github.com/wilessbytes/jargb/go/pkg/mysticlight"
+	"github.com/wiless/jargb/go/pkg/mysticlight"
 )
 
 func main() {

@@ -1,0 +1,69 @@
+{
+  "zones": {
+    "jargb1": {
+      "mode": "meteor",
+      "colors": [
+        "0000ff",
+        "000000"
+      ],
+      "palette": true,
+      "speed": "slow",
+      "brightness": 5,
+      "direction": "right",
+      "leds": 8,
+      "global_sync": false
+    },
+    "jargb2": {
+      "mode": "meteor",
+      "colors": [
+        "0000ff",
+        "000000"
+      ],
+      "palette": true,
+      "speed": "slow",
+      "brightness": 5,
+      "direction": "right",
+      "leds": 8,
+      "global_sync": false
+    },
+    "jargb3": {
+      "mode": "meteor",
+      "colors": [
+        "0000ff",
+        "000000"
+      ],
+      "palette": true,
+      "speed": "slow",
+      "brightness": 5,
+      "direction": "right",
+      "leds": 8,
+      "global_sync": false
+    },
+    "jaf": {
+      "mode": "meteor",
+      "colors": [
+        "0000ff",
+        "000000"
+      ],
+      "palette": true,
+      "speed": "slow",
+      "brightness": 5,
+      "direction": "right",
+      "leds": 1,
+      "global_sync": false
+    },
+    "all": {
+      "mode": "meteor",
+      "colors": [
+        "0000ff",
+        "000000"
+      ],
+      "palette": true,
+      "speed": "slow",
+      "brightness": 5,
+      "direction": "right",
+      "leds": 0,
+      "global_sync": true
+    }
+  }
+}

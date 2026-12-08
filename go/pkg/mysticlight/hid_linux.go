@@ -1,4 +1,5 @@
 //go:build linux
+// +build linux
 
 package mysticlight
 
@@ -24,10 +25,10 @@ func hidiocgfeature(length uintptr) uintptr {
 
 // DeviceInfo describes a discovered MSI Mystic Light (0db0:0076) hidraw device.
 type DeviceInfo struct {
-	Path   string
-	Name   string
-	Serial string
-	Phys   string
+	Path   string // Linux device node path (e.g. "/dev/hidraw3")
+	Name   string // HID_NAME reported by sysfs uevent
+	Serial string // HID_UNIQ / USB serial string (often begins with board code like "7E81...")
+	Phys   string // HID_PHYS USB topology path
 }
 
 // Discover scans /sys/class/hidraw for MSI Mystic Light (0db0:0076) controllers.
@@ -116,6 +117,8 @@ func OpenReadOnly(info DeviceInfo) (*Device, error) {
 	return &Device{Info: info, file: f}, nil
 }
 
+// Close closes the underlying /dev/hidraw* file descriptor.
+// Calling Close multiple times is safe and returns nil after the first close.
 func (d *Device) Close() error {
 	if d.file == nil {
 		return nil
@@ -125,6 +128,8 @@ func (d *Device) Close() error {
 	return err
 }
 
+// ReadReport50 reads the current 290-byte Feature Report 0x50 from the MCU
+// via HIDIOCGFEATURE.
 func (d *Device) ReadReport50() (*Report50, error) {
 	r := NewReport50()
 	n, _, errno := syscall.Syscall(
@@ -142,6 +147,9 @@ func (d *Device) ReadReport50() (*Report50, error) {
 	return r, nil
 }
 
+// WriteReport50 writes a 290-byte Feature Report 0x50 to the MCU via
+// HIDIOCSFEATURE and returns the number of bytes reported by the ioctl.
+// The Device must have been opened with [Open] (read-write).
 func (d *Device) WriteReport50(r *Report50) (int, error) {
 	if r == nil || r.Raw[0] != ReportIDConfig {
 		return 0, errors.New("invalid Report 0x50 buffer")

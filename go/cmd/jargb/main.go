@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/wilessbytes/jargb/go/pkg/mysticlight"
+	"github.com/wiless/jargb/go/pkg/mysticlight"
 )
 
 const version = "0.2.0"

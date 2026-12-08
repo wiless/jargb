@@ -2,13 +2,23 @@
 debug/
 *.bin
 
+# Secrets & local runtime logs
+.env
+.env.*
+!.env.example
+nohup.out
+*.log
+
 # Python
 __pycache__/
 *.py[cod]
 
 # Go build outputs
+bin/
 go/bin/
 go/jargb
+go/cmd/jargb/jargb
+go/cmd/mqtt-jargb/mqtt-jargb
 
 # OS
 .DS_Store

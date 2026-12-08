@@ -11,34 +11,37 @@ import (
 	"strings"
 )
 
+// USB HID identifiers and Feature Report 0x50 geometry constants.
 const (
-	VID             = 0x0DB0
-	PID             = 0x0076
-	ReportIDConfig  = 0x50
-	ReportLenConfig = 290
-	NumSlots        = 18
-	SlotSize        = 16
-	SlotSelectAll   = 17
+	VID             = 0x0DB0 // MSI Mystic Light 800-series USB Vendor ID
+	PID             = 0x0076 // MSI Mystic Light 800-series USB Product ID
+	ReportIDConfig  = 0x50   // Feature Report ID for hardware lighting configuration
+	ReportLenConfig = 290    // Total byte length of Feature Report 0x50
+	NumSlots        = 18     // Number of 16-byte slots in Report 0x50
+	SlotSize        = 16     // Byte length of a single lighting slot
+	SlotSelectAll   = 17     // Slot index used for global-sync "SelectAll" settings
 )
 
+// ActiveZoneSlots lists the physical header slot indices (JARGB 1..3 and JAF).
 var ActiveZoneSlots = []int{0, 1, 2, 3}
 
 // Mode represents a Report 0x50 hardware lighting mode on MSI 0db0:0076 MCUs.
 // Firmware clamps any mode > 0x0A back to ModeOff (0x00).
 type Mode uint8
 
+// Firmware hardware modes accepted by MSI 0db0:0076 Report 0x50.
 const (
-	ModeOff        Mode = 0x00
-	ModeWave       Mode = 0x01
-	ModeSteady     Mode = 0x02
-	ModeFlame      Mode = 0x03
-	ModeBreathing  Mode = 0x04
-	ModeColorRing  Mode = 0x05
-	ModeLightning  Mode = 0x06
-	ModeRecreation Mode = 0x07
-	ModeMeteor     Mode = 0x08
-	ModeDirect     Mode = 0x09
-	ModeGodLike    Mode = 0x0A
+	ModeOff        Mode = 0x00 // LEDs off
+	ModeWave       Mode = 0x01 // Flowing rainbow or custom palette wave
+	ModeSteady     Mode = 0x02 // Solid static color
+	ModeFlame      Mode = 0x03 // Flickering flame animation
+	ModeBreathing  Mode = 0x04 // Smooth breathing pulse
+	ModeColorRing  Mode = 0x05 // Swirling rainbow / color ring
+	ModeLightning  Mode = 0x06 // Colored base with white lightning strikes
+	ModeRecreation Mode = 0x07 // Inactive on MS-7E81 Report 0x50
+	ModeMeteor     Mode = 0x08 // Shooting meteor / circular streak
+	ModeDirect     Mode = 0x09 // Direct per-LED streaming (used by OpenRGB)
+	ModeGodLike    Mode = 0x0A // Inactive on MS-7E81 Report 0x50
 )
 
 // ModeInfo describes a firmware mode and its verification status on MS-7E81.
@@ -50,6 +53,7 @@ type ModeInfo struct {
 	Status    string
 }
 
+// AllModes lists all known Report 0x50 firmware modes (0x00..0x0A) in order.
 var AllModes = []ModeInfo{
 	{ModeOff, "Off", "off", []string{"off"}, "verified"},
 	{ModeWave, "Wave", "wave", []string{"wave"}, "verified"},
@@ -64,6 +68,7 @@ var AllModes = []ModeInfo{
 	{ModeGodLike, "GodLike", "godlike", []string{"godlike"}, "inactive on MS-7E81 Report 0x50"},
 }
 
+// String returns the human-readable display name of the mode (or hex if unknown).
 func (m Mode) String() string {
 	for _, info := range AllModes {
 		if info.Mode == m {
@@ -73,6 +78,7 @@ func (m Mode) String() string {
 	return fmt.Sprintf("0x%02x", uint8(m))
 }
 
+// Canonical returns the lowercase CLI/JSON identifier for the mode.
 func (m Mode) Canonical() string {
 	for _, info := range AllModes {
 		if info.Mode == m {
@@ -82,14 +88,17 @@ func (m Mode) Canonical() string {
 	return fmt.Sprintf("0x%02x", uint8(m))
 }
 
+// Speed represents the 2-bit hardware animation speed level (0..2).
 type Speed uint8
 
+// Supported hardware animation speeds.
 const (
 	SpeedSlow   Speed = 0
 	SpeedMedium Speed = 1
 	SpeedFast   Speed = 2
 )
 
+// String returns "slow", "medium", "fast", or the numeric value if outside 0..2.
 func (s Speed) String() string {
 	switch s {
 	case SpeedSlow:
@@ -103,13 +112,16 @@ func (s Speed) String() string {
 	}
 }
 
+// Direction represents the animation travel direction bit.
 type Direction uint8
 
+// Supported animation directions.
 const (
 	DirectionRight Direction = 0
 	DirectionLeft  Direction = 1
 )
 
+// String returns "right" or "left".
 func (d Direction) String() string {
 	if d == DirectionLeft {
 		return "left"
@@ -117,8 +129,10 @@ func (d Direction) String() string {
 	return "right"
 }
 
+// Zone identifies a physical lighting header slot or [ZoneAll].
 type Zone int
 
+// Physical header zones and the global-sync ZoneAll selector.
 const (
 	ZoneJARGB1 Zone = 0
 	ZoneJARGB2 Zone = 1
@@ -127,6 +141,7 @@ const (
 	ZoneAll    Zone = SlotSelectAll
 )
 
+// String returns the canonical zone name ("jargb1".."jargb3", "jaf", "all", or "slotN").
 func (z Zone) String() string {
 	switch z {
 	case ZoneJARGB1:
@@ -144,14 +159,17 @@ func (z Zone) String() string {
 	}
 }
 
+// RGB holds an 8-bit-per-channel red/green/blue color triplet.
 type RGB struct {
 	R, G, B uint8
 }
 
+// Hex formats the color as a 6-character lowercase hexadecimal string (without '#').
 func (c RGB) Hex() string {
 	return fmt.Sprintf("%02x%02x%02x", c.R, c.G, c.B)
 }
 
+// DefaultPalette is the 4-color fallback palette written for rainbow modes.
 var DefaultPalette = [4]RGB{
 	{0xFF, 0x00, 0x00},
 	{0x00, 0xFF, 0x00},
@@ -159,14 +177,16 @@ var DefaultPalette = [4]RGB{
 	{0xFF, 0xFF, 0xFF},
 }
 
+// Flags represents the packed bitfield stored at byte +14 of each 16-byte [Slot].
 type Flags struct {
 	Speed      Speed
-	Brightness uint8 // 0..5
-	UsePalette bool
+	Brightness uint8 // Hardware brightness level 0..5
+	UsePalette bool  // true = custom RGB palette, false = internal rainbow gradient
 	Direction  Direction
-	GlobalSync bool
+	GlobalSync bool // Set on slot 17 when all zones are synchronized
 }
 
+// Pack encodes Flags into the single hardware flags byte at slot offset +14.
 func (f Flags) Pack() uint8 {
 	var b uint8
 	if f.GlobalSync {
@@ -183,6 +203,7 @@ func (f Flags) Pack() uint8 {
 	return b
 }
 
+// UnpackFlags decodes the hardware flags byte at slot offset +14 into [Flags].
 func UnpackFlags(v uint8) Flags {
 	return Flags{
 		Speed:      Speed(v & 0x03),
@@ -193,14 +214,16 @@ func UnpackFlags(v uint8) Flags {
 	}
 }
 
+// Slot represents a decoded 16-byte lighting zone entry inside [Report50].
 type Slot struct {
 	Mode       Mode
 	Colors     [4]RGB
 	ColorCount uint8 // 1..4 (encoded as ColorCount-1 in byte +13)
 	Flags      Flags
-	LEDs       uint8 // byte +15
+	LEDs       uint8 // LED count / pattern length at byte +15
 }
 
+// Encode serializes the Slot into its 16-byte wire representation.
 func (s Slot) Encode() [SlotSize]byte {
 	var out [SlotSize]byte
 	out[0] = uint8(s.Mode)
@@ -219,6 +242,7 @@ func (s Slot) Encode() [SlotSize]byte {
 	return out
 }
 
+// DecodeSlot decodes a 16-byte slice from [Report50] into a [Slot].
 func DecodeSlot(raw []byte) Slot {
 	var s Slot
 	s.Mode = Mode(raw[0])
@@ -236,16 +260,19 @@ type Report50 struct {
 	Raw [ReportLenConfig]byte
 }
 
+// NewReport50 allocates a zeroed Report50 with byte 0 initialized to [ReportIDConfig].
 func NewReport50() *Report50 {
 	r := &Report50{}
 	r.Raw[0] = ReportIDConfig
 	return r
 }
 
+// Persist reports whether byte 289 is set to save changes to motherboard flash.
 func (r *Report50) Persist() bool {
 	return r.Raw[289] != 0
 }
 
+// SetPersist sets byte 289 (false = volatile RAM-only, true = save to NVRAM/flash).
 func (r *Report50) SetPersist(persist bool) {
 	if persist {
 		r.Raw[289] = 0x01
@@ -254,17 +281,20 @@ func (r *Report50) SetPersist(persist bool) {
 	}
 }
 
+// Slot decodes and returns slot idx (0..17) from the report buffer.
 func (r *Report50) Slot(idx int) Slot {
 	off := 1 + idx*SlotSize
 	return DecodeSlot(r.Raw[off : off+SlotSize])
 }
 
+// SetSlot encodes s into slot idx (0..17) of the report buffer.
 func (r *Report50) SetSlot(idx int, s Slot) {
 	off := 1 + idx*SlotSize
 	enc := s.Encode()
 	copy(r.Raw[off:off+SlotSize], enc[:])
 }
 
+// IsSlotEmpty reports whether all 16 bytes of slot idx are zero.
 func (r *Report50) IsSlotEmpty(idx int) bool {
 	off := 1 + idx*SlotSize
 	for i := 0; i < SlotSize; i++ {
@@ -451,6 +481,7 @@ type Preset struct {
 	Zones map[string]PresetZone `json:"zones"`
 }
 
+// PresetZone represents the serialized settings for a single zone in a [Preset].
 type PresetZone struct {
 	Mode       string   `json:"mode"`
 	Colors     []string `json:"colors"`
@@ -462,6 +493,8 @@ type PresetZone struct {
 	GlobalSync bool     `json:"global_sync"`
 }
 
+// ToPreset exports active zones (JARGB 1..3, JAF) and the global SelectAll slot
+// into a portable JSON-serializable [Preset].
 func (r *Report50) ToPreset() Preset {
 	p := Preset{Zones: make(map[string]PresetZone)}
 	slots := append(append([]int{}, ActiveZoneSlots...), SlotSelectAll)
@@ -486,6 +519,7 @@ func (r *Report50) ToPreset() Preset {
 	return p
 }
 
+// ApplyPreset applies all zone configurations from p onto the report buffer.
 func (r *Report50) ApplyPreset(p Preset) error {
 	for zname, pz := range p.Zones {
 		z, err := ParseZone(zname)
@@ -537,6 +571,7 @@ func (r *Report50) ApplyPreset(p Preset) error {
 	return nil
 }
 
+// SavePresetFile writes p as formatted JSON to path, creating parent directories if needed.
 func SavePresetFile(path string, p Preset) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
@@ -549,6 +584,7 @@ func SavePresetFile(path string, p Preset) error {
 	return os.WriteFile(path, data, 0o644)
 }
 
+// LoadPresetFile reads and decodes a JSON [Preset] from path.
 func LoadPresetFile(path string) (Preset, error) {
 	var p Preset
 	data, err := os.ReadFile(path)
@@ -563,6 +599,7 @@ func LoadPresetFile(path string) (Preset, error) {
 
 // --- Parsing helpers (OpenRGB-compatible) ---
 
+// NamedColors maps common color names (e.g. "red", "cyan", "warmwhite") to [RGB].
 var NamedColors = map[string]RGB{
 	"red":        {0xFF, 0x00, 0x00},
 	"green":      {0x00, 0xFF, 0x00},
@@ -590,6 +627,8 @@ var NamedColors = map[string]RGB{
 	"grey":       {0x80, 0x80, 0x80},
 }
 
+// ParseRGB parses a single color token: RRGGBB, #RRGGBB, 0xRRGGBB, 3-digit
+// shorthand RGB, a name from [NamedColors], or "random".
 func ParseRGB(token string) (RGB, error) {
 	t := strings.ToLower(strings.TrimSpace(token))
 	if t == "random" {
@@ -613,6 +652,7 @@ func ParseRGB(token string) (RGB, error) {
 	return RGB{uint8(v >> 16), uint8(v >> 8), uint8(v)}, nil
 }
 
+// ParseColors parses 1 to 4 comma- or space-separated color tokens via [ParseRGB].
 func ParseColors(spec string) ([]RGB, error) {
 	raw := strings.FieldsFunc(spec, func(r rune) bool { return r == ',' || r == ' ' })
 	if len(raw) == 0 {
@@ -632,6 +672,8 @@ func ParseColors(spec string) ([]RGB, error) {
 	return out, nil
 }
 
+// ParseMode parses a mode name, alias (e.g. "static", "rainbow"), or numeric
+// value (e.g. "0x04") into a [Mode].
 func ParseMode(s string) (Mode, error) {
 	key := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(s)), "_", "-")
 	for _, info := range AllModes {
@@ -651,6 +693,8 @@ func ParseMode(s string) (Mode, error) {
 	return Mode(v), nil
 }
 
+// ParseZone parses a zone identifier ("all", "0".."3", "jargb1".."jargb3", "jaf",
+// or "slot0".."slot3", "slot17") into a [Zone].
 func ParseZone(s string) (Zone, error) {
 	key := strings.NewReplacer("_", "", " ", "").Replace(strings.ToLower(strings.TrimSpace(s)))
 	switch key {
@@ -669,6 +713,7 @@ func ParseZone(s string) (Zone, error) {
 	}
 }
 
+// ParseBrightnessPercent maps a percentage (0..100) to hardware brightness (0..5).
 func ParseBrightnessPercent(s string) (uint8, error) {
 	pct, err := strconv.Atoi(strings.TrimSpace(s))
 	if err != nil || pct < 0 || pct > 100 {
@@ -684,6 +729,7 @@ func ParseBrightnessPercent(s string) (uint8, error) {
 	return uint8(lvl), nil
 }
 
+// ParseSpeed maps "slow", "medium", "fast", or a percentage (0..100) to [Speed].
 func ParseSpeed(s string) (Speed, error) {
 	key := strings.ToLower(strings.TrimSpace(s))
 	switch key {
@@ -708,6 +754,7 @@ func ParseSpeed(s string) (Speed, error) {
 	}
 }
 
+// ParseDirection parses "right"/"0" or "left"/"1" into a [Direction].
 func ParseDirection(s string) (Direction, error) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "right", "0":
