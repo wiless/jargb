@@ -26,6 +26,28 @@ func makeTestReport() *Report50 {
 	return r
 }
 
+func TestParseRGBFormats(t *testing.T) {
+	cases := map[string]RGB{
+		"ff0000":   {0xFF, 0x00, 0x00},
+		"#00aaff":  {0x00, 0xAA, 0xFF},
+		"0xff0000": {0xFF, 0x00, 0x00},
+		"0X00FF00": {0x00, 0xFF, 0x00},
+		"#0f8":     {0x00, 0xFF, 0x88},
+		"red":      {0xFF, 0x00, 0x00},
+		"Cyan":     {0x00, 0xFF, 0xFF},
+		"white":    {0xFF, 0xFF, 0xFF},
+	}
+	for input, want := range cases {
+		got, err := ParseRGB(input)
+		if err != nil {
+			t.Fatalf("ParseRGB(%q) unexpected error: %v", input, err)
+		}
+		if got != want {
+			t.Fatalf("ParseRGB(%q) = %+v, want %+v", input, got, want)
+		}
+	}
+}
+
 func TestFlagsRoundTrip(t *testing.T) {
 	in := Flags{
 		Speed:      SpeedFast,

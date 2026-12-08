@@ -563,13 +563,48 @@ func LoadPresetFile(path string) (Preset, error) {
 
 // --- Parsing helpers (OpenRGB-compatible) ---
 
+var NamedColors = map[string]RGB{
+	"red":        {0xFF, 0x00, 0x00},
+	"green":      {0x00, 0xFF, 0x00},
+	"blue":       {0x00, 0x00, 0xFF},
+	"white":      {0xFF, 0xFF, 0xFF},
+	"warmwhite":  {0xFF, 0xD2, 0x96},
+	"warm-white": {0xFF, 0xD2, 0x96},
+	"black":      {0x00, 0x00, 0x00},
+	"off":        {0x00, 0x00, 0x00},
+	"yellow":     {0xFF, 0xFF, 0x00},
+	"cyan":       {0x00, 0xFF, 0xFF},
+	"aqua":       {0x00, 0xFF, 0xFF},
+	"magenta":    {0xFF, 0x00, 0xFF},
+	"orange":     {0xFF, 0x66, 0x00},
+	"purple":     {0x80, 0x00, 0xFF},
+	"violet":     {0x94, 0x00, 0xD3},
+	"indigo":     {0x4B, 0x00, 0x82},
+	"pink":       {0xFF, 0x14, 0x93},
+	"lime":       {0x80, 0xFF, 0x00},
+	"teal":       {0x00, 0x80, 0x80},
+	"gold":       {0xFF, 0xD7, 0x00},
+	"coral":      {0xFF, 0x50, 0x40},
+	"silver":     {0xC0, 0xC0, 0xC0},
+	"gray":       {0x80, 0x80, 0x80},
+	"grey":       {0x80, 0x80, 0x80},
+}
+
 func ParseRGB(token string) (RGB, error) {
-	t := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(token), "#"))
+	t := strings.ToLower(strings.TrimSpace(token))
 	if t == "random" {
 		return RGB{uint8(rand.IntN(256)), uint8(rand.IntN(256)), uint8(rand.IntN(256))}, nil
 	}
+	if c, ok := NamedColors[t]; ok {
+		return c, nil
+	}
+	t = strings.TrimPrefix(t, "#")
+	t = strings.TrimPrefix(t, "0x")
+	if len(t) == 3 {
+		t = string([]byte{t[0], t[0], t[1], t[1], t[2], t[2]})
+	}
 	if len(t) != 6 {
-		return RGB{}, fmt.Errorf("invalid RGB hex color %q (expected RRGGBB or 'random')", token)
+		return RGB{}, fmt.Errorf("invalid color %q (expected RRGGBB, #RRGGBB, 0xRRGGBB, named color like red/blue/cyan, or 'random')", token)
 	}
 	v, err := strconv.ParseUint(t, 16, 32)
 	if err != nil {

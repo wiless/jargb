@@ -27,14 +27,16 @@ OpenRGB-Compatible Options:
                                      Select zone (repeatable in one command for multi-zone updates)
   -m,  --mode [mode]                 Set hardware mode (off, wave, steady, flame, breathing,
                                      rainbow/color-ring, lightning, meteor, direct)
-  -c,  --color [RRGGBB,... | random] Set 1-4 RGB hex colors (comma-separated, e.g. FF0000,00AAFF)
+  -c,  --color [color,... | random]  Set 1-4 RGB colors: hex (FF0000, #FF0000, 0xFF0000, F00),
+                                     named (red, green, blue, white, cyan, magenta, yellow,
+                                     orange, purple, pink, warmwhite, ...), or 'random'
   -b,  --brightness [0-100]          Brightness percentage mapped to hardware 0..5 (default: 100)
   -s,  --speed [0-100 | slow | medium | fast]
                                      Effect speed mapped to hardware slow/medium/fast
   -sz, --size [0-255]                Set zone LED count / pattern length
-  -p,  --profile [name | file]       Load a saved JSON profile
-  -sp, --save-profile [name]         Save current hardware state as a JSON profile
-       --config [dir]                Custom profile directory (default: ./presets or ../presets)
+  -p,  --profile [name | file]       Load a saved JSON profile (from ~/.config/jargb/ or file)
+  -sp, --save-profile [name]         Save current hardware state to ~/.config/jargb/<name>.json
+       --config [dir]                Custom profile directory (default: ~/.config/jargb)
   -V,  --version                     Show version information
   -h,  --help                        Show this help message
 
@@ -59,23 +61,70 @@ type cliConfig struct {
 	profileLoad  string
 	profileSave  string
 	configDir    string
+	customConfig bool
 	persist      bool
 	dryRun       bool
 	quiet        bool
 	actions      []mysticlight.ZoneOptions
 }
 
-func defaultPresetDir() string {
-	for _, candidate := range []string{"presets", filepath.Join("..", "presets")} {
-		if st, err := os.Stat(candidate); err == nil && st.IsDir() {
-			return candidate
-		}
+func defaultConfigDir() string {
+	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
+		return filepath.Join(xdg, "jargb")
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".config", "jargb")
 	}
 	return "presets"
 }
 
+func bundledPresetDir() string {
+	candidates := []string{"presets", filepath.Join("..", "presets"), filepath.Join("..", "..", "presets")}
+	if exe, err := os.Executable(); err == nil {
+		exeDir := filepath.Dir(exe)
+		candidates = append(candidates,
+			filepath.Join(exeDir, "presets"),
+			filepath.Join(exeDir, "..", "presets"),
+			filepath.Join(exeDir, "..", "..", "presets"),
+		)
+	}
+	for _, c := range candidates {
+		if st, err := os.Stat(c); err == nil && st.IsDir() {
+			if abs, err := filepath.Abs(c); err == nil {
+				return abs
+			}
+			return c
+		}
+	}
+	return ""
+}
+
+func listProfiles(configDir, bundledDir string) (userProfiles, bundledProfiles []string) {
+	seen := make(map[string]bool)
+	if matches, err := filepath.Glob(filepath.Join(configDir, "*.json")); err == nil {
+		sort.Strings(matches)
+		for _, m := range matches {
+			name := strings.TrimSuffix(filepath.Base(m), ".json")
+			userProfiles = append(userProfiles, name)
+			seen[name] = true
+		}
+	}
+	if bundledDir != "" && bundledDir != configDir {
+		if matches, err := filepath.Glob(filepath.Join(bundledDir, "*.json")); err == nil {
+			sort.Strings(matches)
+			for _, m := range matches {
+				name := strings.TrimSuffix(filepath.Base(m), ".json")
+				if !seen[name] {
+					bundledProfiles = append(bundledProfiles, name)
+				}
+			}
+		}
+	}
+	return userProfiles, bundledProfiles
+}
+
 func parseArgs(argv []string) (*cliConfig, error) {
-	cfg := &cliConfig{configDir: defaultPresetDir()}
+	cfg := &cliConfig{configDir: defaultConfigDir()}
 	if len(argv) == 0 {
 		cfg.showHelp = true
 		return cfg, nil
@@ -153,6 +202,7 @@ func parseArgs(argv []string) (*cliConfig, error) {
 				return nil, err
 			}
 			cfg.configDir = v
+			cfg.customConfig = true
 		case "-z", "--zone":
 			v, err := getVal(arg)
 			if err != nil {
@@ -236,8 +286,8 @@ func parseArgs(argv []string) (*cliConfig, error) {
 	return cfg, nil
 }
 
-func resolveProfile(name, dir string) (string, error) {
-	if _, err := os.Stat(name); err == nil {
+func resolveProfile(name, dir, bundledDir string) (string, error) {
+	if st, err := os.Stat(name); err == nil && !st.IsDir() {
 		return name, nil
 	}
 	fname := name
@@ -248,7 +298,19 @@ func resolveProfile(name, dir string) (string, error) {
 	if _, err := os.Stat(candidate); err == nil {
 		return candidate, nil
 	}
-	return "", fmt.Errorf("profile %q not found in %s", name, dir)
+	if bundledDir != "" {
+		bundled := filepath.Join(bundledDir, fname)
+		if _, err := os.Stat(bundled); err == nil {
+			return bundled, nil
+		}
+	}
+	userP, bundledP := listProfiles(dir, bundledDir)
+	avail := append(userP, bundledP...)
+	hint := "No profiles saved yet (use -sp <name> to save one)."
+	if len(avail) > 0 {
+		hint = "Available profiles: " + strings.Join(avail, ", ")
+	}
+	return "", fmt.Errorf("profile %q not found.\nProfiles are saved in: %s\n%s", name, dir, hint)
 }
 
 func run(argv []string) int {
@@ -273,15 +335,26 @@ func run(argv []string) int {
 		}
 		return 0
 	}
+	bundled := ""
+	if !cfg.customConfig {
+		bundled = bundledPresetDir()
+	}
+
 	if cfg.listProfiles {
-		matches, _ := filepath.Glob(filepath.Join(cfg.configDir, "*.json"))
-		sort.Strings(matches)
-		if len(matches) == 0 {
-			fmt.Printf("No profiles found in %s\n", cfg.configDir)
-			return 0
+		userP, bundledP := listProfiles(cfg.configDir, bundled)
+		fmt.Printf("Profiles directory: %s\n", cfg.configDir)
+		if len(userP) > 0 {
+			for _, name := range userP {
+				fmt.Printf("  %s\n", name)
+			}
+		} else {
+			fmt.Println("  (none saved yet — use `-sp <name>` to save to ~/.config/jargb/)")
 		}
-		for _, m := range matches {
-			fmt.Println(strings.TrimSuffix(filepath.Base(m), ".json"))
+		if len(bundledP) > 0 {
+			fmt.Printf("Bundled examples (%s):\n", bundled)
+			for _, name := range bundledP {
+				fmt.Printf("  %s\n", name)
+			}
 		}
 		return 0
 	}
@@ -369,7 +442,7 @@ func run(argv []string) int {
 
 	changed := false
 	if cfg.profileLoad != "" {
-		pPath, err := resolveProfile(cfg.profileLoad, cfg.configDir)
+		pPath, err := resolveProfile(cfg.profileLoad, cfg.configDir, bundled)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			return 1

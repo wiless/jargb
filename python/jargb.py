@@ -30,7 +30,13 @@ SLOT_SIZE = 16
 SLOT_SELECT_ALL = 17
 ACTIVE_ZONE_SLOTS = (0, 1, 2, 3)
 
-DEFAULT_PRESET_DIR = Path(__file__).resolve().parent.parent / "presets"
+BUNDLED_PRESET_DIR = Path(__file__).resolve().parent.parent / "presets"
+
+
+def default_config_dir() -> Path:
+    xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    base = Path(xdg) if xdg else (Path.home() / ".config")
+    return base / "jargb"
 
 DEFAULT_PALETTE: List[Tuple[int, int, int]] = [
     (0xFF, 0x00, 0x00),
@@ -38,6 +44,33 @@ DEFAULT_PALETTE: List[Tuple[int, int, int]] = [
     (0x00, 0x00, 0xFF),
     (0xFF, 0xFF, 0xFF),
 ]
+
+NAMED_COLORS: Dict[str, Tuple[int, int, int]] = {
+    "red": (0xFF, 0x00, 0x00),
+    "green": (0x00, 0xFF, 0x00),
+    "blue": (0x00, 0x00, 0xFF),
+    "white": (0xFF, 0xFF, 0xFF),
+    "warmwhite": (0xFF, 0xD2, 0x96),
+    "warm-white": (0xFF, 0xD2, 0x96),
+    "black": (0x00, 0x00, 0x00),
+    "off": (0x00, 0x00, 0x00),
+    "yellow": (0xFF, 0xFF, 0x00),
+    "cyan": (0x00, 0xFF, 0xFF),
+    "aqua": (0x00, 0xFF, 0xFF),
+    "magenta": (0xFF, 0x00, 0xFF),
+    "orange": (0xFF, 0x66, 0x00),
+    "purple": (0x80, 0x00, 0xFF),
+    "violet": (0x94, 0x00, 0xD3),
+    "indigo": (0x4B, 0x00, 0x82),
+    "pink": (0xFF, 0x14, 0x93),
+    "lime": (0x80, 0xFF, 0x00),
+    "teal": (0x00, 0x80, 0x80),
+    "gold": (0xFF, 0xD7, 0x00),
+    "coral": (0xFF, 0x50, 0x40),
+    "silver": (0xC0, 0xC0, 0xC0),
+    "gray": (0x80, 0x80, 0x80),
+    "grey": (0x80, 0x80, 0x80),
+}
 
 # Firmware-accepted hardware modes on 0db0:0076 Report 0x50 (0x00..0x0A)
 MODES: Dict[str, int] = {
@@ -225,12 +258,25 @@ def select_device(devices: Sequence[Device], selector: Optional[str]) -> Device:
 
 
 def parse_color_token(token: str) -> Tuple[int, int, int]:
-    t = token.strip().lstrip("#").lower()
+    t = token.strip().lower()
     if t == "random":
         return random.randint(0, 255), random.randint(0, 255), random.randint(0, 255)
+    if t in NAMED_COLORS:
+        return NAMED_COLORS[t]
+    if t.startswith("#"):
+        t = t[1:]
+    elif t.startswith("0x"):
+        t = t[2:]
+    if len(t) == 3:
+        t = t[0] * 2 + t[1] * 2 + t[2] * 2
     if len(t) != 6:
-        raise ValueError(f"Invalid RGB hex color '{token}' (expected RRGGBB or 'random')")
-    return int(t[0:2], 16), int(t[2:4], 16), int(t[4:6], 16)
+        raise ValueError(
+            f"Invalid color '{token}' (expected RRGGBB, #RRGGBB, 0xRRGGBB, named color like red/blue/cyan, or 'random')"
+        )
+    try:
+        return int(t[0:2], 16), int(t[2:4], 16), int(t[4:6], 16)
+    except ValueError as e:
+        raise ValueError(f"Invalid RGB hex color '{token}'") from e
 
 
 def parse_colors(color_spec: str) -> List[Tuple[int, int, int]]:
@@ -503,14 +549,37 @@ def apply_preset(buf: bytearray, path: Path) -> None:
         write_slot(buf, slot_idx, mode, colors, sub, flags, leds=leds)
 
 
-def resolve_preset_path(name: str, preset_dir: Path) -> Path:
+def list_available_profiles(config_dir: Path, bundled_dir: Optional[Path] = BUNDLED_PRESET_DIR) -> Tuple[List[str], List[str]]:
+    user_profiles: List[str] = []
+    if config_dir.exists():
+        user_profiles = sorted(fp.stem for fp in config_dir.glob("*.json"))
+    bundled_profiles: List[str] = []
+    if bundled_dir and bundled_dir.exists() and bundled_dir.resolve() != config_dir.resolve():
+        user_set = set(user_profiles)
+        bundled_profiles = sorted(fp.stem for fp in bundled_dir.glob("*.json") if fp.stem not in user_set)
+    return user_profiles, bundled_profiles
+
+
+def resolve_preset_path(name: str, preset_dir: Path, bundled_dir: Optional[Path] = BUNDLED_PRESET_DIR) -> Path:
     direct = Path(name)
-    if direct.exists():
+    if direct.exists() and direct.is_file():
         return direct
-    candidate = preset_dir / (name if name.endswith(".json") else f"{name}.json")
+    fname = name if name.endswith(".json") else f"{name}.json"
+    candidate = preset_dir / fname
     if candidate.exists():
         return candidate
-    raise FileNotFoundError(f"Profile '{name}' not found in {preset_dir}")
+    if bundled_dir and bundled_dir.exists():
+        bundled = bundled_dir / fname
+        if bundled.exists():
+            return bundled
+    user_p, bundled_p = list_available_profiles(preset_dir, bundled_dir)
+    all_avail = user_p + bundled_p
+    hint = f"Available profiles: {', '.join(all_avail)}" if all_avail else "No profiles saved yet (use -sp <name> to save one)."
+    raise FileNotFoundError(
+        f"Profile '{name}' not found.\n"
+        f"Profiles are saved in: {preset_dir}\n"
+        f"{hint}"
+    )
 
 
 HELP_TEXT = """\
@@ -528,14 +597,16 @@ OpenRGB-Compatible Options:
                                      Select zone (repeatable in one command for multi-zone updates)
   -m,  --mode [mode]                 Set hardware mode (off, wave, steady, flame, breathing,
                                      rainbow/color-ring, lightning, meteor, direct)
-  -c,  --color [RRGGBB,... | random] Set 1-4 RGB hex colors (comma-separated, e.g. FF0000,00AAFF)
+  -c,  --color [color,... | random]  Set 1-4 RGB colors: hex (FF0000, #FF0000, 0xFF0000, F00),
+                                     named (red, green, blue, white, cyan, magenta, yellow,
+                                     orange, purple, pink, warmwhite, ...), or 'random'
   -b,  --brightness [0-100]          Brightness percentage mapped to hardware 0..5 (default: 100)
   -s,  --speed [0-100 | slow | medium | fast]
                                      Effect speed mapped to hardware slow/medium/fast
   -sz, --size [0-255]                Set zone LED count / pattern length
-  -p,  --profile [name | file]       Load a saved JSON profile
-  -sp, --save-profile [name]         Save current hardware state as a JSON profile
-       --config [dir]                Custom profile directory (default: ../presets)
+  -p,  --profile [name | file]       Load a saved JSON profile (from ~/.config/jargb/ or file)
+  -sp, --save-profile [name]         Save current hardware state to ~/.config/jargb/<name>.json
+       --config [dir]                Custom profile directory (default: ~/.config/jargb)
   -V,  --version                     Show version information
   -h,  --help                        Show this help message
 
@@ -568,7 +639,8 @@ class ParsedCLI:
     device: Optional[str] = None
     profile_load: Optional[str] = None
     profile_save: Optional[str] = None
-    config_dir: Path = DEFAULT_PRESET_DIR
+    config_dir: Path = dataclasses.field(default_factory=default_config_dir)
+    custom_config: bool = False
     persist: bool = False
     dry_run: bool = False
     quiet: bool = False
@@ -629,6 +701,7 @@ def parse_cli(argv: Sequence[str]) -> ParsedCLI:
             cfg.profile_save = get_val(arg)
         elif arg == "--config":
             cfg.config_dir = Path(get_val(arg))
+            cfg.custom_config = True
         elif arg == "--persist":
             cfg.persist = True
         elif arg == "--dry-run":
@@ -689,16 +762,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if cfg.show_modes:
         print_modes_table()
         return 0
+    bundled = None if cfg.custom_config else BUNDLED_PRESET_DIR
+
     if cfg.list_profiles:
-        if not cfg.config_dir.exists():
-            print(f"No profiles found in {cfg.config_dir}")
-            return 0
-        files = sorted(cfg.config_dir.glob("*.json"))
-        if not files:
-            print(f"No profiles found in {cfg.config_dir}")
-            return 0
-        for fp in files:
-            print(fp.stem)
+        user_p, bundled_p = list_available_profiles(cfg.config_dir, bundled)
+        print(f"Profiles directory: {cfg.config_dir}")
+        if user_p:
+            for name in user_p:
+                print(f"  {name}")
+        else:
+            print("  (none saved yet — use `-sp <name>` to save to ~/.config/jargb/)")
+        if bundled_p:
+            print(f"Bundled examples ({bundled}):")
+            for name in bundled_p:
+                print(f"  {name}")
         return 0
 
     devices = discover()
@@ -726,26 +803,30 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 print(f"  {line}")
         return 0
 
-    dev = select_device(devices, cfg.device)
-    buf = dev.read_report50()
+    try:
+        dev = select_device(devices, cfg.device)
+        buf = dev.read_report50()
 
-    if cfg.profile_save:
-        out = cfg.config_dir / (cfg.profile_save if cfg.profile_save.endswith(".json") else f"{cfg.profile_save}.json")
-        save_preset(buf, out)
-        if not cfg.quiet:
-            print(f"Saved profile '{out.stem}' to {out}")
-        if not cfg.profile_load and not cfg.actions:
-            return 0
+        if cfg.profile_save:
+            out = cfg.config_dir / (cfg.profile_save if cfg.profile_save.endswith(".json") else f"{cfg.profile_save}.json")
+            save_preset(buf, out)
+            if not cfg.quiet:
+                print(f"Saved profile '{out.stem}' to {out}")
+            if not cfg.profile_load and not cfg.actions:
+                return 0
 
-    changed = False
-    if cfg.profile_load:
-        p = resolve_preset_path(cfg.profile_load, cfg.config_dir)
-        apply_preset(buf, p)
-        changed = True
+        changed = False
+        if cfg.profile_load:
+            p = resolve_preset_path(cfg.profile_load, cfg.config_dir, bundled)
+            apply_preset(buf, p)
+            changed = True
 
-    for action in cfg.actions:
-        apply_zone_action(buf, action)
-        changed = True
+        for action in cfg.actions:
+            apply_zone_action(buf, action)
+            changed = True
+    except (FileNotFoundError, RuntimeError, ValueError, OSError) as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
 
     if not changed:
         print(format_report(buf))

@@ -21,6 +21,19 @@ def make_blank_report() -> bytearray:
 
 
 class TestJargb(unittest.TestCase):
+    def test_color_parsing_formats(self) -> None:
+        self.assertEqual(jargb.parse_color_token("ff0000"), (255, 0, 0))
+        self.assertEqual(jargb.parse_color_token("#00aaff"), (0, 170, 255))
+        self.assertEqual(jargb.parse_color_token("0xff0000"), (255, 0, 0))
+        self.assertEqual(jargb.parse_color_token("0X00FF00"), (0, 255, 0))
+        self.assertEqual(jargb.parse_color_token("#0f8"), (0, 255, 136))
+        self.assertEqual(jargb.parse_color_token("red"), (255, 0, 0))
+        self.assertEqual(jargb.parse_color_token("Cyan"), (0, 255, 255))
+        self.assertEqual(jargb.parse_color_token("white"), (255, 255, 255))
+        self.assertEqual(jargb.parse_colors("red,0x00ff00,#0000ff,white"), [
+            (255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255)
+        ])
+
     def test_brightness_and_speed_mapping(self) -> None:
         self.assertEqual(jargb.parse_brightness_pct("0"), 0)
         self.assertEqual(jargb.parse_brightness_pct("20"), 1)
@@ -99,6 +112,16 @@ class TestJargb(unittest.TestCase):
             buf2 = make_blank_report()
             jargb.apply_preset(buf2, p)
             self.assertEqual(buf2[1 : 1 + 4 * 16], buf[1 : 1 + 4 * 16])
+
+    def test_missing_profile_error_lists_available(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            pdir = Path(td)
+            (pdir / "chase-blue.json").write_text('{"zones": {}}\n', encoding="utf-8")
+            with self.assertRaises(FileNotFoundError) as ctx:
+                jargb.resolve_preset_path("chase", pdir, bundled_dir=None)
+            msg = str(ctx.exception)
+            self.assertIn("chase-blue", msg)
+            self.assertIn(str(pdir), msg)
 
 
 if __name__ == "__main__":

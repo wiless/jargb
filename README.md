@@ -79,12 +79,13 @@ Requires Python 3.9+ (standard library only, no `pip install` needed).
   -z jargb2 -m wave \
   -z jargb3 -m meteor -c ff00ff
 
-# OpenRGB numeric zones, comma-separated palettes, and zone size (-sz)
-./python/jargb.py -z 0 -m steady -c FF0000 -z 2 -m meteor -c FF00FF,00FFFF -sz 24
+# OpenRGB numeric zones, named/0x colors, comma-separated palettes, and zone size (-sz)
+./python/jargb.py -z 0 -m steady -c red -z 1 -c 0x00ff00 -z 2 -m meteor -c magenta,cyan -sz 24
 
-# Profiles (stored in ./presets/)
+# Profiles (saved in ~/.config/jargb/, with bundled examples in ./presets/)
 ./python/jargb.py -lp
 ./python/jargb.py -sp my-setup
+./python/jargb.py -p my-setup
 ./python/jargb.py -p three-sets
 ./python/jargb.py -p three-sets --persist   # save to flash across reboots
 
