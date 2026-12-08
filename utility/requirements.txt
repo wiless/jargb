@@ -1,2 +1,4 @@
-# Qt6 bindings (QtWidgets + QtDBus) for the KDE Plasma system tray utility
+# Qt6 bindings (QtWidgets + QtDBus + QProcess) for the KDE Plasma system tray utility
+# Note: The Home Assistant MQTT tab runs the compiled Go `mqtt-jargb` binary directly,
+# so no additional Python MQTT package is required.
 PySide6>=6.5

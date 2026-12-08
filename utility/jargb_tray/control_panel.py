@@ -38,6 +38,7 @@ from .cli_runner import (
     build_live_adjust_args,
     list_profiles,
 )
+from .mqtt_manager import MqttConfig
 from .settings import (
     AUTOMATION_STATES,
     STATE_ACTION_NONE,
@@ -71,7 +72,12 @@ class ControlPanelWindow(QMainWindow):
         self._build_ui()
         self.refresh_profiles()
         self.sync_automation_from_settings()
+        self.sync_mqtt_from_config()
         self.update_live_state_display(controller.state_monitor.state)
+        self.update_mqtt_status(
+            controller.mqtt_manager.status_text,
+            controller.mqtt_manager.is_running(),
+        )
         self._on_mode_changed()
 
     def _build_ui(self) -> None:
@@ -85,6 +91,7 @@ class ControlPanelWindow(QMainWindow):
 
         self.tabs.addTab(self._build_lighting_tab(), "Lighting & Profiles")
         self.tabs.addTab(self._build_automation_tab(), "State Automation")
+        self.tabs.addTab(self._build_mqtt_tab(), "Home Assistant MQTT")
 
         # --- Shared Status & Hardware Output ---
         status_group = QGroupBox("Device State & Output")
@@ -287,6 +294,136 @@ class ControlPanelWindow(QMainWindow):
         layout.addLayout(btn_row)
         layout.addStretch(1)
         return tab
+
+    def _build_mqtt_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setSpacing(10)
+
+        conn_group = QGroupBox("Home Assistant MQTT Discovery Bridge")
+        form = QFormLayout(conn_group)
+
+        self.mqtt_broker_input = QLineEdit()
+        self.mqtt_broker_input.setPlaceholderText("tcp://192.168.1.10:1883")
+        form.addRow("Broker URL:", self.mqtt_broker_input)
+
+        self.mqtt_user_input = QLineEdit()
+        self.mqtt_user_input.setPlaceholderText("(optional)")
+        form.addRow("Username:", self.mqtt_user_input)
+
+        pass_row = QHBoxLayout()
+        self.mqtt_pass_input = QLineEdit()
+        self.mqtt_pass_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self.mqtt_pass_input.setPlaceholderText("(optional)")
+        self.mqtt_pass_toggle_btn = QPushButton("Show")
+        self.mqtt_pass_toggle_btn.setCheckable(True)
+        self.mqtt_pass_toggle_btn.toggled.connect(self._on_mqtt_password_toggled)
+        pass_row.addWidget(self.mqtt_pass_input, 1)
+        pass_row.addWidget(self.mqtt_pass_toggle_btn)
+        form.addRow("Password:", pass_row)
+
+        self.mqtt_base_topic_input = QLineEdit()
+        self.mqtt_base_topic_input.setPlaceholderText("jargb")
+        form.addRow("Base Topic:", self.mqtt_base_topic_input)
+
+        self.mqtt_discovery_input = QLineEdit()
+        self.mqtt_discovery_input.setPlaceholderText("homeassistant")
+        form.addRow("HA Discovery Prefix:", self.mqtt_discovery_input)
+
+        self.mqtt_device_name_input = QLineEdit()
+        self.mqtt_device_name_input.setPlaceholderText("(auto-detected from motherboard)")
+        form.addRow("Device Name:", self.mqtt_device_name_input)
+
+        self.mqtt_poll_input = QLineEdit()
+        self.mqtt_poll_input.setPlaceholderText("30s")
+        form.addRow("Poll Interval:", self.mqtt_poll_input)
+
+        self.mqtt_include_all_checkbox = QCheckBox("Expose 'All Zones' entity in Home Assistant")
+        form.addRow("Zones:", self.mqtt_include_all_checkbox)
+
+        self.mqtt_autostart_checkbox = QCheckBox("Auto-start MQTT bridge when tray app launches")
+        form.addRow("Startup:", self.mqtt_autostart_checkbox)
+
+        layout.addWidget(conn_group)
+
+        ctrl_row = QHBoxLayout()
+        self.mqtt_status_label = QLabel("Status: Stopped")
+        self.mqtt_status_label.setStyleSheet("font-weight: bold;")
+        self.mqtt_save_btn = QPushButton("Save Config")
+        self.mqtt_save_btn.clicked.connect(self._on_mqtt_save_clicked)
+        self.mqtt_start_btn = QPushButton("Start Bridge")
+        self.mqtt_start_btn.clicked.connect(self._on_mqtt_start_clicked)
+        self.mqtt_stop_btn = QPushButton("Stop Bridge")
+        self.mqtt_stop_btn.setEnabled(False)
+        self.mqtt_stop_btn.clicked.connect(self._on_mqtt_stop_clicked)
+
+        ctrl_row.addWidget(self.mqtt_status_label, 1)
+        ctrl_row.addWidget(self.mqtt_save_btn)
+        ctrl_row.addWidget(self.mqtt_start_btn)
+        ctrl_row.addWidget(self.mqtt_stop_btn)
+        layout.addLayout(ctrl_row)
+
+        self.mqtt_log_view = QPlainTextEdit()
+        self.mqtt_log_view.setReadOnly(True)
+        self.mqtt_log_view.setMaximumHeight(110)
+        self.mqtt_log_view.setPlaceholderText("mqtt-jargb bridge logs will appear here.")
+        layout.addWidget(self.mqtt_log_view)
+        return tab
+
+    def _on_mqtt_password_toggled(self, visible: bool) -> None:
+        self.mqtt_pass_input.setEchoMode(
+            QLineEdit.EchoMode.Normal if visible else QLineEdit.EchoMode.Password
+        )
+        self.mqtt_pass_toggle_btn.setText("Hide" if visible else "Show")
+
+    def sync_mqtt_from_config(self) -> None:
+        """Populate MQTT tab inputs from the controller's MqttConfig."""
+        cfg = self.controller.mqtt_config
+        self.mqtt_broker_input.setText(cfg.broker)
+        self.mqtt_user_input.setText(cfg.username)
+        self.mqtt_pass_input.setText(cfg.password)
+        self.mqtt_base_topic_input.setText(cfg.base_topic)
+        self.mqtt_discovery_input.setText(cfg.discovery_prefix)
+        self.mqtt_device_name_input.setText(cfg.device_name)
+        self.mqtt_poll_input.setText(cfg.poll_interval)
+        self.mqtt_include_all_checkbox.setChecked(cfg.include_all)
+        self.mqtt_autostart_checkbox.setChecked(cfg.autostart)
+
+    def _collect_mqtt_config(self) -> MqttConfig:
+        return MqttConfig(
+            broker=self.mqtt_broker_input.text().strip() or "tcp://localhost:1883",
+            username=self.mqtt_user_input.text().strip(),
+            password=self.mqtt_pass_input.text(),
+            base_topic=self.mqtt_base_topic_input.text().strip() or "jargb",
+            discovery_prefix=self.mqtt_discovery_input.text().strip() or "homeassistant",
+            device_name=self.mqtt_device_name_input.text().strip(),
+            include_all=self.mqtt_include_all_checkbox.isChecked(),
+            poll_interval=self.mqtt_poll_input.text().strip() or "30s",
+            persist=self.persist_checkbox.isChecked(),
+            autostart=self.mqtt_autostart_checkbox.isChecked(),
+            binary_path=self.controller.mqtt_config.binary_path,
+        )
+
+    def _on_mqtt_save_clicked(self) -> None:
+        cfg = self._collect_mqtt_config()
+        saved = self.controller.update_mqtt_config(cfg)
+        self.status_label.setText(f"Saved MQTT configuration to {saved}")
+
+    def _on_mqtt_start_clicked(self) -> None:
+        cfg = self._collect_mqtt_config()
+        self.mqtt_log_view.clear()
+        self.controller.start_mqtt_bridge(cfg)
+
+    def _on_mqtt_stop_clicked(self) -> None:
+        self.controller.stop_mqtt_bridge()
+
+    def update_mqtt_status(self, status_text: str, is_running: bool) -> None:
+        self.mqtt_status_label.setText(f"Status: {status_text}")
+        self.mqtt_start_btn.setText("Restart Bridge" if is_running else "Start Bridge")
+        self.mqtt_stop_btn.setEnabled(is_running)
+
+    def append_mqtt_log(self, line: str) -> None:
+        self.mqtt_log_view.appendPlainText(line)
 
     def _populate_state_combos(
         self,

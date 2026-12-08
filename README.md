@@ -176,9 +176,9 @@ A PySide6 KDE system tray controller with live brightness/speed/direction adjust
 ./utility/kde_tray_app.py
 ```
 
-| Lighting & Profiles | State Automation |
-|---|---|
-| ![Lighting & Profiles](assets/tray-lighting.png) | ![State Automation](assets/tray-automation.png) |
+| Lighting & Profiles | State Automation | Home Assistant MQTT |
+|---|---|---|
+| ![Lighting & Profiles](assets/tray-lighting.png) | ![State Automation](assets/tray-automation.png) | ![Home Assistant MQTT](assets/tray-mqtt.png) |
 
 ## Protocol Summary (`0db0:0076`)
 

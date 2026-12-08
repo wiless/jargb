@@ -15,6 +15,14 @@ from .cli_runner import (
 )
 from .control_panel import ControlPanelWindow
 from .icon import create_tray_icon
+from .mqtt_manager import (
+    MqttBridgeManager,
+    MqttConfig,
+    load_mqtt_config,
+    mqtt_env_path,
+    resolve_mqtt_binary,
+    save_mqtt_config,
+)
 from .settings import (
     AUTOMATION_STATES,
     STATE_ACTION_NONE,
@@ -37,6 +45,8 @@ __all__ = [
     "ControlPanelWindow",
     "DesktopState",
     "DesktopStateMonitor",
+    "MqttBridgeManager",
+    "MqttConfig",
     "REPO_ROOT",
     "STATE_ACTION_NONE",
     "STATE_ACTION_OFF",
@@ -52,11 +62,15 @@ __all__ = [
     "detect_display_off",
     "get_config_dir",
     "list_profiles",
+    "load_mqtt_config",
     "load_tray_settings",
     "main",
+    "mqtt_env_path",
     "parse_args",
     "resolve_jargb_command",
+    "resolve_mqtt_binary",
     "resolve_state_action",
     "run_jargb_command",
+    "save_mqtt_config",
     "save_tray_settings",
 ]

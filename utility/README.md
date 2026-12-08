@@ -4,9 +4,9 @@ A PySide6 (Qt6) system tray utility for KDE Plasma (Wayland & X11) to control MS
 
 ## Screenshots
 
-| Lighting & Profiles | State Automation |
-|---|---|
-| ![Lighting & Profiles](../assets/tray-lighting.png) | ![State Automation](../assets/tray-automation.png) |
+| Lighting & Profiles | State Automation | Home Assistant MQTT |
+|---|---|---|
+| ![Lighting & Profiles](../assets/tray-lighting.png) | ![State Automation](../assets/tray-automation.png) | ![Home Assistant MQTT](../assets/tray-mqtt.png) |
 
 ## Dependencies
 
@@ -76,9 +76,9 @@ python3 -m jargb_tray
 - **System Tray Controls**:
   - **Left-click**: toggle the Control Panel window
   - **Middle-click**: quick toggle lights off / restore last lighting state
-  - **Right-click**: open panel, configure state rules, pause/resume auto state profiles, quick modes, user & bundled profiles, turn lights off, read hardware state, quit
+  - **Right-click**: open panel, configure state rules, configure Home Assistant MQTT, pause/resume auto state profiles, start/stop MQTT bridge, quick modes, user & bundled profiles, turn lights off, read hardware state, quit
 - **Lighting & Profiles Tab**:
-  - Per-zone (`all`, `jargb1`–`jargb3`, `jaf`) or global mode, rainbow/palette selection, color picker + multi-color hex input, brightness, speed, direction, optional `--persist` (volatile RAM-only by default), and profile load/save.
+  - Per-zone (`all`, `jargb1`–`jargb3`, `jaf`) or global mode, rainbow/palette selection, color picker + multi-color hex input, live brightness/speed/direction controls (no Apply needed), optional `--persist` (volatile RAM-only by default), and profile load/save.
 - **State Automation Tab**:
   - Automatically applies a profile or turns lights off based on desktop state, in priority order:
     1. **Monitor Display OFF** — detected via Linux kernel DRM sysfs (`/sys/class/drm/card*-*/{status,dpms,enabled}`)
@@ -86,6 +86,10 @@ python3 -m jargb_tray
     3. **Music Playing** — detected via MPRIS2 D-Bus (`org.mpris.MediaPlayer2.*`)
     4. **Screen Unlocked** — default active desktop state
   - Settings are persisted in `~/.config/jargb/tray_settings.conf` (keeping `~/.config/jargb/*.json` clean for lighting profiles).
+- **Home Assistant MQTT Tab**:
+  - Configure MQTT broker URL, username, password (masked), base topic, Home Assistant discovery prefix, optional device name, poll interval, and auto-start on launch.
+  - Start, restart, and stop the `mqtt-jargb` Go bridge directly from the tray UI with live status and bridge log streaming.
+  - Saves settings to `~/.config/jargb/mqtt.env` with owner-only (`0600`) permissions (passed via `-env-file` so passwords are never exposed in process arguments). Build `mqtt-jargb` with `cd go && go build -o ../bin/mqtt-jargb ./cmd/mqtt-jargb`.
 
 ## KDE Plasma Autostart (Optional)
 
@@ -116,6 +120,7 @@ utility/
 │   ├── settings.py           # Persistent automation rules & priority resolution
 │   ├── state_monitor.py      # KDE ScreenSaver, MPRIS2 D-Bus & DRM DPMS monitor
 │   ├── icon.py               # Tray icon loader & RGB ring fallback renderer
+│   ├── mqtt_manager.py       # Home Assistant mqtt-jargb config & process manager
 │   ├── control_panel.py      # Qt6 Control Panel window
 │   └── tray_app.py           # SystemTrayApp controller & CLI main()
 └── tests/

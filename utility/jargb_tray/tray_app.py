@@ -26,6 +26,7 @@ from .cli_runner import (
 )
 from .control_panel import ControlPanelWindow
 from .icon import create_tray_icon
+from .mqtt_manager import MqttBridgeManager, MqttConfig, load_mqtt_config, save_mqtt_config
 from .settings import (
     STATE_ACTION_OFF,
     DesktopState,
@@ -67,12 +68,22 @@ class SystemTrayApp(QObject):
         self._last_applied_rule: Optional[Tuple[str, str]] = None
 
         self.settings = load_tray_settings(self.config_dir)
+        self.mqtt_config = load_mqtt_config(self.config_dir)
 
         self.icon = create_tray_icon()
         self.tray_icon: Optional[QSystemTrayIcon] = None
         self.tray_menu: Optional[QMenu] = None
         self.profiles_menu: Optional[QMenu] = None
         self.auto_state_action: Optional[QAction] = None
+        self.mqtt_bridge_action: Optional[QAction] = None
+
+        self.mqtt_manager = MqttBridgeManager(
+            self,
+            config_dir=self.config_dir,
+            explicit_jargb_binary=self.explicit_binary,
+        )
+        self.mqtt_manager.status_changed.connect(self._on_mqtt_status_changed)
+        self.mqtt_manager.log_received.connect(self._on_mqtt_log_received)
 
         self.state_monitor = DesktopStateMonitor(
             self,
@@ -88,6 +99,8 @@ class SystemTrayApp(QObject):
             initial_state = self.state_monitor.start()
             if self.settings.automation_enabled and self.settings.has_any_rule():
                 self._apply_state_automation(initial_state, force=False)
+            if self.mqtt_config.autostart:
+                self.start_mqtt_bridge()
 
     def init_system_tray(self) -> None:
         """Initialize the system tray icon, context menu, and show it."""
@@ -109,6 +122,10 @@ class SystemTrayApp(QObject):
         state_rules_action.triggered.connect(self.open_automation_tab)
         self.tray_menu.addAction(state_rules_action)
 
+        mqtt_config_action = QAction("Home Assistant MQTT...", self.tray_menu)
+        mqtt_config_action.triggered.connect(self.open_mqtt_tab)
+        self.tray_menu.addAction(mqtt_config_action)
+
         self.tray_menu.addSeparator()
 
         self.auto_state_action = QAction("Auto State Profiles", self.tray_menu)
@@ -116,6 +133,12 @@ class SystemTrayApp(QObject):
         self.auto_state_action.setChecked(self.settings.automation_enabled)
         self.auto_state_action.toggled.connect(self._on_tray_auto_toggled)
         self.tray_menu.addAction(self.auto_state_action)
+
+        self.mqtt_bridge_action = QAction("MQTT Bridge Running", self.tray_menu)
+        self.mqtt_bridge_action.setCheckable(True)
+        self.mqtt_bridge_action.setChecked(self.mqtt_manager.is_running())
+        self.mqtt_bridge_action.triggered.connect(self._on_tray_mqtt_toggled)
+        self.tray_menu.addAction(self.mqtt_bridge_action)
 
         self.tray_menu.addSeparator()
 
@@ -278,6 +301,53 @@ class SystemTrayApp(QObject):
         self.get_control_window().tabs.setCurrentIndex(1)
 
     @Slot()
+    def open_mqtt_tab(self) -> None:
+        """Open the control panel directly on the Home Assistant MQTT tab."""
+        self.open_config_window()
+        self.get_control_window().tabs.setCurrentIndex(2)
+
+    def update_mqtt_config(self, cfg: MqttConfig) -> Path:
+        """Persist MQTT configuration to `<config_dir>/mqtt.env`."""
+        self.mqtt_config = cfg
+        return save_mqtt_config(cfg, self.config_dir)
+
+    def start_mqtt_bridge(self, cfg: Optional[MqttConfig] = None) -> bool:
+        """Save (if provided) and launch the `mqtt-jargb` bridge process."""
+        if cfg is not None:
+            self.mqtt_config = cfg
+        ok = self.mqtt_manager.start(self.mqtt_config)
+        if not ok:
+            self.notify_error("jargb MQTT Bridge", self.mqtt_manager.status_text)
+        return ok
+
+    def stop_mqtt_bridge(self) -> None:
+        """Stop the running `mqtt-jargb` bridge process."""
+        self.mqtt_manager.stop()
+
+    def _on_tray_mqtt_toggled(self, checked: bool) -> None:
+        if checked:
+            self.start_mqtt_bridge()
+        else:
+            self.stop_mqtt_bridge()
+
+    @Slot(str, bool)
+    def _on_mqtt_status_changed(self, status_text: str, is_running: bool) -> None:
+        if self.mqtt_bridge_action is not None:
+            self.mqtt_bridge_action.blockSignals(True)
+            self.mqtt_bridge_action.setChecked(is_running)
+            self.mqtt_bridge_action.blockSignals(False)
+        if self._control_window is not None:
+            self._control_window.update_mqtt_status(status_text, is_running)
+        self.action_triggered.emit(
+            "mqtt_status", {"status": status_text, "running": is_running}
+        )
+
+    @Slot(str)
+    def _on_mqtt_log_received(self, line: str) -> None:
+        if self._control_window is not None:
+            self._control_window.append_mqtt_log(line)
+
+    @Slot()
     def toggle_config_window(self) -> None:
         """Toggle visibility of the control panel window (standard KDE left-click)."""
         if self._control_window is not None and self._control_window.isVisible():
@@ -401,6 +471,7 @@ class SystemTrayApp(QObject):
     @Slot()
     def quit_app(self) -> None:
         self.state_monitor.stop()
+        self.mqtt_manager.stop()
         if self._control_window is not None:
             self._control_window.hide()
         if self.tray_icon is not None:

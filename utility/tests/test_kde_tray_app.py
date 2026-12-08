@@ -345,7 +345,7 @@ class TestKdeTrayWidgets(unittest.TestCase):
             tray.open_config_window()
             win = tray.get_control_window()
             self.assertEqual(win.windowTitle(), "jargb Lighting Controller")
-            self.assertEqual(win.tabs.count(), 2)
+            self.assertEqual(win.tabs.count(), 3)
             self.assertEqual(set(win.state_combos.keys()), set(jargb_tray.STATE_PRIORITY))
 
             win.mode_combo.setCurrentIndex(win.mode_combo.findData("off"))
@@ -478,6 +478,79 @@ class TestKdeTrayWidgets(unittest.TestCase):
 
             win.hide()
             tray.tray_icon.hide()
+
+    def test_mqtt_config_roundtrip_permissions_and_tab(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cfg_dir = Path(td)
+            cfg = jargb_tray.MqttConfig(
+                broker="tcp://192.168.1.25:1883",
+                username="hass_user",
+                password='p@ss word#1"quote',
+                base_topic="pc/jargb",
+                discovery_prefix="homeassistant",
+                device_name="Desktop RGB",
+                include_all=False,
+                poll_interval="15s",
+                persist=True,
+                autostart=True,
+            )
+            saved = jargb_tray.save_mqtt_config(cfg, cfg_dir)
+            self.assertTrue(saved.is_file())
+            # Must have owner-only 0600 permissions and must not appear as a JSON profile
+            self.assertEqual(stat.S_IMODE(saved.stat().st_mode), 0o600)
+            user_p, _ = jargb_tray.list_profiles(cfg_dir, bundled_dir=None)
+            self.assertEqual(user_p, [])
+
+            loaded = jargb_tray.load_mqtt_config(cfg_dir)
+            self.assertEqual(loaded, cfg)
+
+            # Verify UI tab sync, password visibility toggle, and save
+            tray = jargb_tray.SystemTrayApp(
+                config_dir=cfg_dir, dry_run=True, enable_monitor=False
+            )
+            tray.open_mqtt_tab()
+            win = tray.get_control_window()
+            self.assertEqual(win.tabs.currentIndex(), 2)
+            self.assertEqual(win.mqtt_broker_input.text(), "tcp://192.168.1.25:1883")
+            self.assertEqual(win.mqtt_user_input.text(), "hass_user")
+            self.assertEqual(win.mqtt_base_topic_input.text(), "pc/jargb")
+
+            win.mqtt_pass_toggle_btn.setChecked(True)
+            self.assertEqual(win.mqtt_pass_toggle_btn.text(), "Hide")
+            win.mqtt_pass_toggle_btn.setChecked(False)
+            self.assertEqual(win.mqtt_pass_toggle_btn.text(), "Show")
+
+            win.mqtt_base_topic_input.setText("livingroom/jargb")
+            win.mqtt_save_btn.click()
+            reloaded = jargb_tray.load_mqtt_config(cfg_dir)
+            self.assertEqual(reloaded.base_topic, "livingroom/jargb")
+
+            win.hide()
+            tray.tray_icon.hide()
+
+    def test_resolve_mqtt_binary_and_stub_process_lifecycle(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cfg_dir = root / "cfg"
+            cfg_dir.mkdir()
+            stub = root / "bin" / "mqtt-jargb"
+            stub.parent.mkdir(parents=True)
+            stub.write_text("#!/bin/sh\necho stub-started \"$@\"\nsleep 10\n", encoding="utf-8")
+            stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
+
+            with mock.patch.dict(os.environ, {"MQTT_JARGB_BIN": ""}, clear=False):
+                self.assertEqual(jargb_tray.resolve_mqtt_binary(repo_root=root), str(stub))
+
+            mgr = jargb_tray.MqttBridgeManager(config_dir=cfg_dir, repo_root=root)
+            statuses = []
+            mgr.status_changed.connect(lambda text, running: statuses.append((text, running)))
+            cfg = jargb_tray.MqttConfig(broker="tcp://localhost:1883", binary_path=str(stub))
+            self.assertTrue(mgr.start(cfg))
+            self.assertTrue(mgr._process.waitForStarted(3000))
+            self.assertTrue(mgr.is_running())
+            mgr.stop()
+            self.assertFalse(mgr.is_running())
+            self.assertTrue(any(running for _, running in statuses))
 
     def test_execute_command_handles_timeout(self) -> None:
         tray = jargb_tray.SystemTrayApp(enable_monitor=False)
