@@ -4,6 +4,12 @@ Zero-dependency **Python** and **Go** tools, a reusable **Go library**, a **Home
 
 Both CLIs support **OpenRGB-compatible flags** (`-l`, `-ld`, `-lp`, `-d`, `-z`, `-m`, `-c`, `-b`, `-s`, `-sz`, `-p`, `-sp`), repeatable per-zone blocks in a single command, portable JSON profiles, and **volatile RAM-only writes by default** (`--persist` is opt-in).
 
+<p align="center">
+  <img src="assets/HyteY50_MSIB850M.jpg" alt="HYTE Y50 with MSI B850M GAMING PLUS WIFI6E running independent per-header jargb lighting" width="520" />
+  <br />
+  <sub>HYTE Y50 build with MSI B850M GAMING PLUS WIFI6E (<code>MS-7E81</code>) running independent per-header native MCU effects via <code>jargb</code>.</sub>
+</p>
+
 ## Why This Exists (OpenRGB Notes)
 
 * **OpenRGB detector quirk:** MSI 800-series boards expose USB VID:PID **`0db0:0076`** (with the board code such as `7E81...` in the USB serial string), not legacy `1462:7E81`. In OpenRGB's *Supported Devices*, the detector that actually matches `0db0:0076` is **`MSI Mystic Light X870`** (not `MSI Mystic Light MS_7E81` or `MSI Mystic Light Common`).
