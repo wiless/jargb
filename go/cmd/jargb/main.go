@@ -23,8 +23,8 @@ OpenRGB-Compatible Options:
   -ld, --list-detailed               List devices with zones, supported modes, and live state
   -lp, --list-profiles               List saved JSON profiles
   -d,  --device [0-9 | "name"]       Select device by index, name, or serial (default: 0)
-  -z,  --zone [0-3 | jargb1-3 | jaf | all]
-                                     Select zone (repeatable in one command for multi-zone updates)
+  -z,  --zone [0-3 | jargb1-3 | jaf | all | alias]
+                                     Select zone by index, header name, or user alias (repeatable)
   -m,  --mode [mode]                 Set hardware mode (off, wave, steady, flame, breathing,
                                      rainbow/color-ring, lightning, meteor, direct)
   -c,  --color [color,... | random]  Set 1-4 RGB colors: hex (FF0000, #FF0000, 0xFF0000, F00),
@@ -42,6 +42,9 @@ OpenRGB-Compatible Options:
 
 Hardware-Specific Options:
        --modes                       Show verified firmware mode table (0x00..0x0a)
+       --aliases                     List configured zone aliases (~/.config/jargb/zones.conf)
+       --alias ZONE=NAME             Set alias for jargb1-3/jaf (empty NAME clears it; repeatable)
+       --unset-alias ZONE            Remove alias for a zone
        --direction [right | left]    Animation direction (default: right)
        --rainbow                     Force internal rainbow gradient
        --palette                     Force custom RGB color palette
@@ -50,10 +53,22 @@ Hardware-Specific Options:
   -q,  --quiet                       Minimal output
 `
 
+type pendingAction struct {
+	rawZone string
+	opt     mysticlight.ZoneOptions
+}
+
+type aliasEdit struct {
+	zoneRaw string
+	alias   string
+	unset   bool
+}
+
 type cliConfig struct {
 	listDevices  bool
 	listDetailed bool
 	listProfiles bool
+	listAliases  bool
 	showModes    bool
 	showVersion  bool
 	showHelp     bool
@@ -65,6 +80,8 @@ type cliConfig struct {
 	persist      bool
 	dryRun       bool
 	quiet        bool
+	aliasEdits   []aliasEdit
+	rawActions   []pendingAction
 	actions      []mysticlight.ZoneOptions
 }
 
@@ -133,8 +150,11 @@ func parseArgs(argv []string) (*cliConfig, error) {
 	var cur *mysticlight.ZoneOptions
 	ensureAction := func() *mysticlight.ZoneOptions {
 		if cur == nil {
-			cfg.actions = append(cfg.actions, mysticlight.ZoneOptions{Zone: mysticlight.ZoneAll})
-			cur = &cfg.actions[len(cfg.actions)-1]
+			cfg.rawActions = append(cfg.rawActions, pendingAction{
+				rawZone: "all",
+				opt:     mysticlight.ZoneOptions{Zone: mysticlight.ZoneAll},
+			})
+			cur = &cfg.rawActions[len(cfg.rawActions)-1].opt
 		}
 		return cur
 	}
@@ -170,6 +190,24 @@ func parseArgs(argv []string) (*cliConfig, error) {
 			cfg.listDetailed = true
 		case "-lp", "--list-profiles":
 			cfg.listProfiles = true
+		case "--aliases":
+			cfg.listAliases = true
+		case "--alias":
+			v, err := getVal(arg)
+			if err != nil {
+				return nil, err
+			}
+			zRaw, aName, ok := strings.Cut(v, "=")
+			if !ok {
+				return nil, fmt.Errorf("--alias expects ZONE=NAME (e.g. --alias jargb1=gpu), got %q", v)
+			}
+			cfg.aliasEdits = append(cfg.aliasEdits, aliasEdit{zoneRaw: zRaw, alias: aName})
+		case "--unset-alias":
+			v, err := getVal(arg)
+			if err != nil {
+				return nil, err
+			}
+			cfg.aliasEdits = append(cfg.aliasEdits, aliasEdit{zoneRaw: v, unset: true})
 		case "--modes":
 			cfg.showModes = true
 		case "--persist":
@@ -208,12 +246,8 @@ func parseArgs(argv []string) (*cliConfig, error) {
 			if err != nil {
 				return nil, err
 			}
-			z, err := mysticlight.ParseZone(v)
-			if err != nil {
-				return nil, err
-			}
-			cfg.actions = append(cfg.actions, mysticlight.ZoneOptions{Zone: z})
-			cur = &cfg.actions[len(cfg.actions)-1]
+			cfg.rawActions = append(cfg.rawActions, pendingAction{rawZone: v})
+			cur = &cfg.rawActions[len(cfg.rawActions)-1].opt
 		case "-m", "--mode":
 			v, err := getVal(arg)
 			if err != nil {
@@ -340,6 +374,74 @@ func run(argv []string) int {
 		bundled = bundledPresetDir()
 	}
 
+	aliases, err := mysticlight.LoadZoneAliases(cfg.configDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error loading zone aliases: %v\n", err)
+		return 1
+	}
+
+	if len(cfg.aliasEdits) > 0 {
+		for _, ed := range cfg.aliasEdits {
+			z, err := aliases.Resolve(ed.zoneRaw)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+				return 2
+			}
+			targetName := ed.alias
+			if ed.unset {
+				targetName = ""
+			}
+			if err := aliases.Set(z, targetName); err != nil {
+				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+				return 2
+			}
+		}
+		if err := mysticlight.SaveZoneAliases(cfg.configDir, aliases); err != nil {
+			fmt.Fprintf(os.Stderr, "Error saving zone aliases: %v\n", err)
+			return 1
+		}
+		if !cfg.quiet {
+			fmt.Printf("Saved zone aliases to %s\n", mysticlight.ZoneAliasesPath(cfg.configDir))
+			if summary := aliases.FormatSummary(); summary != "" {
+				fmt.Printf("  %s\n", summary)
+			} else {
+				fmt.Println("  (no aliases configured)")
+			}
+		}
+		if !cfg.listAliases && !cfg.listProfiles && !cfg.listDevices && !cfg.listDetailed &&
+			cfg.profileLoad == "" && cfg.profileSave == "" && len(cfg.rawActions) == 0 {
+			return 0
+		}
+	}
+
+	if cfg.listAliases {
+		fmt.Printf("Zone aliases (%s):\n", mysticlight.ZoneAliasesPath(cfg.configDir))
+		anyAlias := false
+		for _, idx := range mysticlight.ActiveZoneSlots {
+			z := mysticlight.Zone(idx)
+			if name := strings.TrimSpace(aliases[z]); name != "" {
+				fmt.Printf("  %-6s -> %s\n", z.String(), name)
+				anyAlias = true
+			}
+		}
+		if !anyAlias {
+			fmt.Println("  (none configured — use `--alias jargb1=gpu` to add one)")
+		}
+		return 0
+	}
+
+	// Resolve raw -z zone tokens using loaded aliases.
+	cfg.actions = make([]mysticlight.ZoneOptions, 0, len(cfg.rawActions))
+	for _, pa := range cfg.rawActions {
+		z, err := aliases.Resolve(pa.rawZone)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			return 2
+		}
+		pa.opt.Zone = z
+		cfg.actions = append(cfg.actions, pa.opt)
+	}
+
 	if cfg.listProfiles {
 		userP, bundledP := listProfiles(cfg.configDir, bundled)
 		fmt.Printf("Profiles directory: %s\n", cfg.configDir)
@@ -390,8 +492,11 @@ func run(argv []string) int {
 			fmt.Printf("  Serial:         %s\n", d.Serial)
 			fmt.Println("  Modes:          Off Wave Steady Flame Breathing 'Color Ring' Lightning Meteor Direct")
 			fmt.Println("  Zones:          'JARGB 1' 'JARGB 2' 'JARGB 3' JAF")
+			if summary := aliases.FormatSummary(); summary != "" {
+				fmt.Printf("  Aliases:        %s\n", summary)
+			}
 			fmt.Println("  Current State:")
-			for _, line := range strings.Split(rep.Format(false), "\n") {
+			for _, line := range strings.Split(rep.FormatWithAliases(false, aliases), "\n") {
 				fmt.Printf("  %s\n", line)
 			}
 		}
@@ -468,14 +573,14 @@ func run(argv []string) int {
 	}
 
 	if !changed {
-		fmt.Println(rep.Format(false))
+		fmt.Println(rep.FormatWithAliases(false, aliases))
 		return 0
 	}
 
 	rep.SetPersist(cfg.persist)
 	if !cfg.quiet {
 		fmt.Printf("Device: %s (%s)\n", info.Path, info.Name)
-		fmt.Println(rep.Format(false))
+		fmt.Println(rep.FormatWithAliases(false, aliases))
 	}
 	if cfg.dryRun {
 		if !cfg.quiet {

@@ -24,6 +24,7 @@ type BridgeConfig struct {
 	IncludeAll      bool
 	PollInterval    time.Duration
 	Verbose         bool
+	ZoneAliases     map[string]string
 }
 
 type activeMemory struct {
@@ -88,6 +89,20 @@ func NewBridge(cfg BridgeConfig, runner Runner, pub Publisher, meta DeviceMetada
 	if cfg.IncludeAll && !zoneSet["all"] {
 		zones = append(zones, ZoneDef{Key: "all", Label: "All Zones"})
 		zoneSet["all"] = true
+	}
+
+	// Apply user-configured zone aliases to display labels while keeping
+	// canonical zone keys (jargb1..jaf) stable for MQTT topics and unique_ids.
+	for i := range zones {
+		if zones[i].Key == "all" {
+			continue
+		}
+		if alias := strings.TrimSpace(meta.Aliases[zones[i].Key]); alias != "" {
+			zones[i].Label = alias
+		}
+		if alias := strings.TrimSpace(cfg.ZoneAliases[zones[i].Key]); alias != "" {
+			zones[i].Label = alias
+		}
 	}
 
 	b := &Bridge{

@@ -31,9 +31,13 @@ from .settings import (
     STATE_PRIORITY,
     DesktopState,
     TraySettings,
+    format_zone_display,
     load_tray_settings,
+    load_zone_aliases,
     resolve_state_action,
     save_tray_settings,
+    save_zone_aliases,
+    validate_zone_alias,
 )
 from .state_monitor import DesktopStateMonitor, detect_display_off
 from .tray_app import SystemTrayApp, main, parse_args
@@ -60,10 +64,12 @@ __all__ = [
     "build_save_profile_args",
     "create_tray_icon",
     "detect_display_off",
+    "format_zone_display",
     "get_config_dir",
     "list_profiles",
     "load_mqtt_config",
     "load_tray_settings",
+    "load_zone_aliases",
     "main",
     "mqtt_env_path",
     "parse_args",
@@ -73,4 +79,6 @@ __all__ = [
     "run_jargb_command",
     "save_mqtt_config",
     "save_tray_settings",
+    "save_zone_aliases",
+    "validate_zone_alias",
 ]

@@ -7,10 +7,29 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from .cli_runner import get_config_dir
+from .cli_runner import INDIVIDUAL_ZONES, get_config_dir
 
 # Use .conf (JSON contents) so `jargb -lp` (*.json) never lists app settings as a profile.
 SETTINGS_FILENAME = "tray_settings.conf"
+ZONES_CONFIG_FILENAME = "zones.conf"
+
+_BUILTIN_ZONE_KEYS = {
+    "0",
+    "1",
+    "2",
+    "3",
+    "17",
+    "jargb1",
+    "jargb2",
+    "jargb3",
+    "jaf",
+    "slot0",
+    "slot1",
+    "slot2",
+    "slot3",
+    "slot17",
+    "all",
+}
 
 STATE_ACTION_NONE = ""
 STATE_ACTION_OFF = "__off__"
@@ -147,3 +166,71 @@ def resolve_state_action(
         if target:
             return state_key, target
     return None
+
+
+def _normalize_alias_key(value: str) -> str:
+    return value.strip().lower().replace(" ", "").replace("-", "").replace("_", "")
+
+
+def validate_zone_alias(aliases: Dict[str, str], zone_key: str, alias: str) -> str:
+    """Validate and return trimmed alias (empty string clears), or raise ValueError."""
+    if zone_key not in INDIVIDUAL_ZONES:
+        raise ValueError(f"Aliases are only supported for physical headers ({', '.join(INDIVIDUAL_ZONES)})")
+    trimmed = alias.strip()
+    if not trimmed:
+        return ""
+    norm = _normalize_alias_key(trimmed)
+    if not norm:
+        raise ValueError("Alias must contain at least one non-separator character")
+    if norm in _BUILTIN_ZONE_KEYS or trimmed.lower().replace("_", "").replace(" ", "") in _BUILTIN_ZONE_KEYS:
+        raise ValueError(f"Alias '{trimmed}' conflicts with a built-in zone name")
+    for other_zone, other_alias in aliases.items():
+        if other_zone == zone_key:
+            continue
+        if _normalize_alias_key(other_alias) == norm:
+            raise ValueError(f"Alias '{trimmed}' is already assigned to {other_zone}")
+    return trimmed
+
+
+def load_zone_aliases(config_dir: Optional[Path] = None) -> Dict[str, str]:
+    """Load shared user zone aliases from `<config_dir>/zones.conf`."""
+    cfg_dir = config_dir if config_dir is not None else get_config_dir()
+    path = cfg_dir / ZONES_CONFIG_FILENAME
+    out: Dict[str, str] = {}
+    if not path.is_file():
+        return out
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return out
+    if not isinstance(raw, dict):
+        return out
+    entries = raw.get("aliases") if isinstance(raw.get("aliases"), dict) else raw
+    for key in INDIVIDUAL_ZONES:
+        val = entries.get(key)
+        if isinstance(val, str) and val.strip():
+            try:
+                clean = validate_zone_alias(out, key, val)
+            except ValueError:
+                continue
+            if clean:
+                out[key] = clean
+    return out
+
+
+def save_zone_aliases(aliases: Dict[str, str], config_dir: Optional[Path] = None) -> Path:
+    """Persist shared user zone aliases to `<config_dir>/zones.conf`."""
+    cfg_dir = config_dir if config_dir is not None else get_config_dir()
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    path = cfg_dir / ZONES_CONFIG_FILENAME
+    ordered = {k: aliases[k].strip() for k in INDIVIDUAL_ZONES if aliases.get(k, "").strip()}
+    path.write_text(json.dumps(ordered, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def format_zone_display(zone_key: str, default_label: str, aliases: Dict[str, str]) -> str:
+    """Return e.g. 'GPU Bar (jargb1)' when aliased, or the default header label."""
+    alias = aliases.get(zone_key, "").strip()
+    if alias:
+        return f"{alias} ({zone_key})"
+    return default_label

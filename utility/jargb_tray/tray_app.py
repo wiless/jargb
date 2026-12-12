@@ -32,8 +32,11 @@ from .settings import (
     DesktopState,
     TraySettings,
     load_tray_settings,
+    load_zone_aliases,
     resolve_state_action,
     save_tray_settings,
+    save_zone_aliases,
+    validate_zone_alias,
 )
 from .state_monitor import DesktopStateMonitor
 
@@ -69,6 +72,7 @@ class SystemTrayApp(QObject):
 
         self.settings = load_tray_settings(self.config_dir)
         self.mqtt_config = load_mqtt_config(self.config_dir)
+        self.zone_aliases: Dict[str, str] = load_zone_aliases(self.config_dir)
 
         self.icon = create_tray_icon()
         self.tray_icon: Optional[QSystemTrayIcon] = None
@@ -286,13 +290,27 @@ class SystemTrayApp(QObject):
     @Slot()
     def open_config_window(self) -> None:
         """Show and focus the control panel window."""
+        self.zone_aliases = load_zone_aliases(self.config_dir)
         window = self.get_control_window()
+        window.refresh_zone_labels()
         window.refresh_profiles()
         window.sync_automation_from_settings()
         window.update_live_state_display(self.state_monitor.state)
         window.show()
         window.raise_()
         window.activateWindow()
+
+    def set_zone_alias(self, zone_key: str, alias: str) -> Path:
+        """Validate and persist a friendly alias for a physical header zone."""
+        clean = validate_zone_alias(self.zone_aliases, zone_key, alias)
+        if clean:
+            self.zone_aliases[zone_key] = clean
+        else:
+            self.zone_aliases.pop(zone_key, None)
+        path = save_zone_aliases(self.zone_aliases, self.config_dir)
+        if self._control_window is not None:
+            self._control_window.refresh_zone_labels()
+        return path
 
     @Slot()
     def open_automation_tab(self) -> None:

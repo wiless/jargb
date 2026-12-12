@@ -46,6 +46,7 @@ from .settings import (
     STATE_LABELS,
     DesktopState,
     TraySettings,
+    format_zone_display,
     resolve_state_action,
 )
 
@@ -123,10 +124,23 @@ class ControlPanelWindow(QMainWindow):
         controls_group = QGroupBox("Lighting Control")
         form = QFormLayout(controls_group)
 
+        zone_row = QHBoxLayout()
         self.zone_combo = QComboBox()
         for key, label in ZONES:
-            self.zone_combo.addItem(label, key)
-        form.addRow("Zone:", self.zone_combo)
+            self.zone_combo.addItem(
+                format_zone_display(key, label, self.controller.zone_aliases),
+                key,
+            )
+        self.zone_combo.currentIndexChanged.connect(self._update_zone_alias_button)
+        self.zone_alias_btn = QPushButton("Alias...")
+        self.zone_alias_btn.setToolTip(
+            "Set or clear a friendly alias for the selected header (saved to zones.conf)"
+        )
+        self.zone_alias_btn.clicked.connect(self._on_edit_zone_alias)
+        zone_row.addWidget(self.zone_combo, 1)
+        zone_row.addWidget(self.zone_alias_btn)
+        form.addRow("Zone:", zone_row)
+        self._update_zone_alias_button()
 
         self.mode_combo = QComboBox()
         for key, label in MODES:
@@ -558,6 +572,50 @@ class ControlPanelWindow(QMainWindow):
         result = self.controller.execute_command(args, f"Set direction {direction} on {zone}")
         self.show_command_result(result, f"Direction set to {direction} on {zone}")
         return result
+
+    def _update_zone_alias_button(self) -> None:
+        zone = self.zone_combo.currentData()
+        self.zone_alias_btn.setEnabled(zone is not None and zone != "all")
+
+    def refresh_zone_labels(self) -> None:
+        """Update zone combo labels from controller.zone_aliases while preserving selection."""
+        current = self.zone_combo.currentData()
+        self.zone_combo.blockSignals(True)
+        for idx, (key, default_label) in enumerate(ZONES):
+            if idx < self.zone_combo.count():
+                self.zone_combo.setItemText(
+                    idx,
+                    format_zone_display(key, default_label, self.controller.zone_aliases),
+                )
+        if current is not None:
+            pos = self.zone_combo.findData(current)
+            if pos >= 0:
+                self.zone_combo.setCurrentIndex(pos)
+        self.zone_combo.blockSignals(False)
+        self._update_zone_alias_button()
+
+    def _on_edit_zone_alias(self) -> None:
+        zone = str(self.zone_combo.currentData() or "")
+        if not zone or zone == "all":
+            return
+        current_alias = self.controller.zone_aliases.get(zone, "")
+        alias, ok = QInputDialog.getText(
+            self,
+            f"Zone Alias ({zone})",
+            f"Friendly alias for {zone} (leave blank to clear):",
+            text=current_alias,
+        )
+        if not ok:
+            return
+        try:
+            saved = self.controller.set_zone_alias(zone, alias)
+        except ValueError as exc:
+            self.status_label.setText(f"Error: {exc}")
+            return
+        if alias.strip():
+            self.status_label.setText(f"Aliased {zone} -> '{alias.strip()}' ({saved})")
+        else:
+            self.status_label.setText(f"Cleared alias for {zone} ({saved})")
 
     def _on_mode_changed(self) -> None:
         mode = self.mode_combo.currentData()

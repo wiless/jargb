@@ -446,3 +446,54 @@ func TestResolveDeviceIdentity(t *testing.T) {
 		t.Errorf("override = (%q, %q)", id, name)
 	}
 }
+
+func TestZoneAliasesInDetailedOutputAndBridge(t *testing.T) {
+	sample := `0: MSI MYSTIC LIGHT
+  Type:           Motherboard
+  Description:    MSI Mystic Light Device (0db0:0076, Report 0x50)
+  Location:       HID: /dev/hidraw4
+  Serial:         7E8125032101
+  Modes:          Off Wave Steady Breathing
+  Zones:          'JARGB 1' 'JARGB 2' 'JARGB 3' JAF
+  Aliases:        jargb1=GPU Bar, jargb2=Side Fans
+  Current State:
+  Report 0x50 (len=290, persist=0):
+    jargb1 (slot  0) | mode=0x04 (Breathing ) | pal(1)  #00aaff,#00aaff,#00aaff,#00aaff | spd=medium bri=5/5 dir=right sync=0 | leds=10 [GPU Bar]
+    jargb2 (slot  1) | mode=0x01 (Wave      ) | rainbow #ff0000,#00ff00,#0000ff,#ffffff | spd=medium bri=5/5 dir=right sync=0 | leds=8 [Side Fans]
+`
+	devices, err := ParseDetailedOutput(sample)
+	if err != nil {
+		t.Fatalf("ParseDetailedOutput error = %v", err)
+	}
+	meta := devices[0]
+	if meta.Aliases["jargb1"] != "GPU Bar" || meta.Aliases["jargb2"] != "Side Fans" {
+		t.Fatalf("unexpected meta.Aliases: %#v", meta.Aliases)
+	}
+	if meta.States["jargb1"].LEDs != 10 {
+		t.Fatalf("expected jargb1 leds=10 with alias suffix, got %d", meta.States["jargb1"].LEDs)
+	}
+
+	bridge := NewBridge(BridgeConfig{
+		DeviceID:    "jargb_test",
+		DeviceName:  "Test PC",
+		IncludeAll:  true,
+		ZoneAliases: map[string]string{"jargb3": "Rear Fan"},
+	}, nil, nil, meta)
+
+	labels := make(map[string]string)
+	for _, z := range bridge.Zones() {
+		labels[z.Key] = z.Label
+	}
+	if labels["jargb1"] != "GPU Bar" {
+		t.Errorf("jargb1 label = %q, want GPU Bar", labels["jargb1"])
+	}
+	if labels["jargb2"] != "Side Fans" {
+		t.Errorf("jargb2 label = %q, want Side Fans", labels["jargb2"])
+	}
+	if labels["jargb3"] != "Rear Fan" {
+		t.Errorf("jargb3 label = %q, want Rear Fan", labels["jargb3"])
+	}
+	if labels["jaf"] != "JAF" {
+		t.Errorf("jaf label = %q, want JAF", labels["jaf"])
+	}
+}

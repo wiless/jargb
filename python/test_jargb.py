@@ -123,6 +123,46 @@ class TestJargb(unittest.TestCase):
             self.assertIn("chase-blue", msg)
             self.assertIn(str(pdir), msg)
 
+    def test_zone_aliases_cli_persistence_and_format(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cdir = Path(td)
+            # Set aliases via CLI
+            rc = jargb.main(["--config", str(cdir), "--alias", "jargb1=GPU Bar", "--alias", "jargb2=side-fans", "-q"])
+            self.assertEqual(rc, 0)
+            self.assertTrue((cdir / jargb.ZONES_CONFIG_FILENAME).is_file())
+
+            # zones.conf must not appear as a profile in -lp
+            user_p, _ = jargb.list_available_profiles(cdir, bundled_dir=None)
+            self.assertEqual(user_p, [])
+
+            # Resolve aliases in -z (even before --config, case/hyphen/space insensitive)
+            cfg = jargb.parse_cli(["-z", "gpu-bar", "-m", "steady", "-c", "cyan", "--config", str(cdir)])
+            self.assertEqual(cfg.actions[0].zone, "jargb1")
+
+            cfg2 = jargb.parse_cli(["-z", "Side Fans", "-m", "wave", "--config", str(cdir)])
+            self.assertEqual(cfg2.actions[0].zone, "jargb2")
+
+            # Format report appends [GPU Bar] after leds=...
+            buf = make_blank_report()
+            aliases = jargb.load_zone_aliases(cdir)
+            out = jargb.format_report(buf, aliases=aliases)
+            self.assertIn("leds=8 [GPU Bar]", out)
+            self.assertIn("leds=8 [side-fans]", out)
+
+            # Reject collision with built-in or duplicate alias
+            with self.assertRaises(ValueError):
+                jargb.set_zone_alias(aliases, "jargb3", "gpu_bar")
+            with self.assertRaises(ValueError):
+                jargb.set_zone_alias(aliases, "jargb3", "jargb1")
+            with self.assertRaises(ValueError):
+                jargb.set_zone_alias(aliases, "all", "everything")
+
+            # Unset by alias name
+            rc2 = jargb.main(["--config", str(cdir), "--unset-alias", "side-fans", "-q"])
+            self.assertEqual(rc2, 0)
+            reloaded = jargb.load_zone_aliases(cdir)
+            self.assertEqual(reloaded, {"jargb1": "GPU Bar"})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -450,6 +450,12 @@ func (r *Report50) ApplyZone(opt ZoneOptions) error {
 
 // Format returns a human-readable multiline decode of Report50.
 func (r *Report50) Format(showEmpty bool) string {
+	return r.FormatWithAliases(showEmpty, nil)
+}
+
+// FormatWithAliases returns a human-readable multiline decode of Report50,
+// appending "[<alias>]" to any zone line that has a configured user alias.
+func (r *Report50) FormatWithAliases(showEmpty bool, aliases ZoneAliases) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "Report 0x%02x (len=%d, persist=%d):\n", r.Raw[0], len(r.Raw), r.Raw[289])
 	for idx := 0; idx < NumSlots; idx++ {
@@ -465,12 +471,18 @@ func (r *Report50) Format(showEmpty bool) string {
 		if s.Flags.GlobalSync {
 			syncBit = 1
 		}
+		aliasSuffix := ""
+		if len(aliases) > 0 {
+			if name := strings.TrimSpace(aliases[Zone(idx)]); name != "" {
+				aliasSuffix = fmt.Sprintf(" [%s]", name)
+			}
+		}
 		fmt.Fprintf(
 			&sb,
-			"  %-6s (slot %2d) | mode=0x%02x (%-10s) | %-7s #%s,#%s,#%s,#%s | spd=%-6s bri=%d/5 dir=%-5s sync=%d | leds=%d\n",
+			"  %-6s (slot %2d) | mode=0x%02x (%-10s) | %-7s #%s,#%s,#%s,#%s | spd=%-6s bri=%d/5 dir=%-5s sync=%d | leds=%d%s\n",
 			Zone(idx).String(), idx, uint8(s.Mode), s.Mode.String(),
 			src, s.Colors[0].Hex(), s.Colors[1].Hex(), s.Colors[2].Hex(), s.Colors[3].Hex(),
-			s.Flags.Speed.String(), s.Flags.Brightness, s.Flags.Direction.String(), syncBit, s.LEDs,
+			s.Flags.Speed.String(), s.Flags.Brightness, s.Flags.Direction.String(), syncBit, s.LEDs, aliasSuffix,
 		)
 	}
 	return strings.TrimRight(sb.String(), "\n")

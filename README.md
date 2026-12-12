@@ -99,6 +99,12 @@ Requires Python 3.9+ (standard library only, no `pip install` needed).
 # OpenRGB numeric zones, named/0x colors, comma-separated palettes, and zone size (-sz)
 ./python/jargb.py -z 0 -m steady -c red -z 1 -c 0x00ff00 -z 2 -m meteor -c magenta,cyan -sz 24
 
+# Friendly zone aliases (shared via ~/.config/jargb/zones.conf across Go, Python, MQTT & KDE tray)
+./python/jargb.py --alias jargb1="GPU Bar" --alias jargb2="Side Fans"
+./python/jargb.py --aliases
+./python/jargb.py -z gpu-bar -m breathing -c 00aaff -z side-fans -m wave
+./python/jargb.py --unset-alias jargb2
+
 # Profiles (saved in ~/.config/jargb/, with bundled examples in ./presets/)
 ./python/jargb.py -lp
 ./python/jargb.py -sp my-setup

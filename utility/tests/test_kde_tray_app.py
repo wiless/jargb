@@ -563,6 +563,46 @@ class TestKdeTrayWidgets(unittest.TestCase):
         self.assertIn("timed out", res.stderr.lower())
         tray.tray_icon.hide()
 
+    def test_zone_aliases_persistence_and_dropdown_labels(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cfg_dir = Path(td)
+            tray = jargb_tray.SystemTrayApp(
+                config_dir=cfg_dir, dry_run=True, enable_monitor=False
+            )
+            win = tray.get_control_window()
+
+            # Alias button disabled on "all", enabled on physical headers
+            all_idx = win.zone_combo.findData("all")
+            j1_idx = win.zone_combo.findData("jargb1")
+            win.zone_combo.setCurrentIndex(all_idx)
+            self.assertFalse(win.zone_alias_btn.isEnabled())
+            win.zone_combo.setCurrentIndex(j1_idx)
+            self.assertTrue(win.zone_alias_btn.isEnabled())
+
+            saved = tray.set_zone_alias("jargb1", "GPU Bar")
+            self.assertEqual(saved.name, "zones.conf")
+            self.assertEqual(win.zone_combo.itemText(j1_idx), "GPU Bar (jargb1)")
+            self.assertEqual(win.zone_combo.currentData(), "jargb1")
+
+            # zones.conf must never appear as a profile
+            user_p, _ = jargb_tray.list_profiles(cfg_dir, bundled_dir=None)
+            self.assertEqual(user_p, [])
+
+            # Reloaded aliases match
+            self.assertEqual(jargb_tray.load_zone_aliases(cfg_dir), {"jargb1": "GPU Bar"})
+
+            # Duplicate alias rejected
+            with self.assertRaises(ValueError):
+                tray.set_zone_alias("jargb2", "gpu-bar")
+
+            # Clear alias restores default label
+            tray.set_zone_alias("jargb1", "")
+            self.assertEqual(win.zone_combo.itemText(j1_idx), "JARGB 1")
+            self.assertEqual(jargb_tray.load_zone_aliases(cfg_dir), {})
+
+            win.hide()
+            tray.tray_icon.hide()
+
 
 if __name__ == "__main__":
     unittest.main()

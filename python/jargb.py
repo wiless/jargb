@@ -31,6 +31,8 @@ SLOT_SELECT_ALL = 17
 ACTIVE_ZONE_SLOTS = (0, 1, 2, 3)
 
 BUNDLED_PRESET_DIR = Path(__file__).resolve().parent.parent / "presets"
+ZONES_CONFIG_FILENAME = "zones.conf"
+PHYSICAL_ZONE_KEYS = ("jargb1", "jargb2", "jargb3", "jaf")
 
 
 def default_config_dir() -> Path:
@@ -302,10 +304,101 @@ def parse_mode(mode_str: str) -> int:
     return val
 
 
-def parse_zone(zone_str: str) -> str:
+def normalize_alias_key(value: str) -> str:
+    """Normalize a zone alias for case-, space-, hyphen-, and underscore-insensitive matching."""
+    return value.strip().lower().replace(" ", "").replace("-", "").replace("_", "")
+
+
+def canonical_zone_key(zone_str: str) -> str:
+    """Resolve a built-in zone token to its canonical key ('jargb1'..'jargb3', 'jaf', 'all')."""
+    key = zone_str.strip().lower().replace("_", "").replace(" ", "")
+    if key in ZONE_SLOTS:
+        return SLOT_NAMES[ZONE_SLOTS[key]]
+    raise ValueError(f"Unknown zone '{zone_str}'. Valid: all, 0..3, jargb1..jargb3, jaf")
+
+
+def zone_aliases_path(config_dir: Path) -> Path:
+    return config_dir / ZONES_CONFIG_FILENAME
+
+
+def set_zone_alias(aliases: Dict[str, str], zone_key: str, alias: str) -> None:
+    """Assign or clear (empty alias) a friendly alias for a physical zone."""
+    canon = canonical_zone_key(zone_key)
+    if canon not in PHYSICAL_ZONE_KEYS:
+        raise ValueError(f"Aliases are only supported for physical headers (jargb1..jargb3, jaf); got '{zone_key}'")
+    trimmed = alias.strip()
+    if not trimmed:
+        aliases.pop(canon, None)
+        return
+    norm = normalize_alias_key(trimmed)
+    if not norm:
+        raise ValueError(f"Alias '{alias}' must contain at least one non-separator character")
+    if norm in ZONE_SLOTS or trimmed.lower().replace("_", "").replace(" ", "") in ZONE_SLOTS:
+        raise ValueError(f"Alias '{trimmed}' conflicts with a built-in zone name")
+    for other_zone, other_alias in aliases.items():
+        if other_zone == canon:
+            continue
+        if normalize_alias_key(other_alias) == norm:
+            raise ValueError(f"Alias '{trimmed}' is already assigned to {other_zone}")
+    aliases[canon] = trimmed
+
+
+def load_zone_aliases(config_dir: Optional[Path]) -> Dict[str, str]:
+    """Load user zone aliases from <config_dir>/zones.conf (returns {} if missing)."""
+    out: Dict[str, str] = {}
+    if config_dir is None:
+        return out
+    path = zone_aliases_path(config_dir)
+    if not path.is_file():
+        return out
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        return out
+    entries = raw.get("aliases") if isinstance(raw.get("aliases"), dict) else raw
+    for k, v in entries.items():
+        if not isinstance(k, str) or not isinstance(v, str):
+            continue
+        try:
+            canon = canonical_zone_key(k)
+        except ValueError:
+            continue
+        if canon in PHYSICAL_ZONE_KEYS and v.strip():
+            try:
+                set_zone_alias(out, canon, v)
+            except ValueError:
+                continue
+    return out
+
+
+def save_zone_aliases(config_dir: Path, aliases: Dict[str, str]) -> Path:
+    """Save user zone aliases to <config_dir>/zones.conf."""
+    config_dir.mkdir(parents=True, exist_ok=True)
+    path = zone_aliases_path(config_dir)
+    ordered = {z: aliases[z].strip() for z in PHYSICAL_ZONE_KEYS if aliases.get(z, "").strip()}
+    path.write_text(json.dumps(ordered, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def format_aliases_summary(aliases: Optional[Dict[str, str]]) -> str:
+    if not aliases:
+        return ""
+    parts = [f"{z}={aliases[z].strip()}" for z in PHYSICAL_ZONE_KEYS if aliases.get(z, "").strip()]
+    return ", ".join(parts)
+
+
+def parse_zone(zone_str: str, aliases: Optional[Dict[str, str]] = None) -> str:
     key = zone_str.strip().lower().replace("_", "").replace(" ", "")
     if key in ZONE_SLOTS:
         return key
+    norm = normalize_alias_key(zone_str)
+    if norm and aliases:
+        for z in PHYSICAL_ZONE_KEYS:
+            name = aliases.get(z, "").strip()
+            if name and normalize_alias_key(name) == norm:
+                return z
+    summary = format_aliases_summary(aliases)
+    if summary:
+        raise ValueError(f"Unknown zone '{zone_str}'. Valid: all, 0..3, jargb1..jargb3, jaf (aliases: {summary})")
     raise ValueError("Unknown zone '%s'. Valid: all, 0..3, jargb1..jargb3, jaf" % zone_str)
 
 
@@ -420,7 +513,11 @@ def decode_slot_dict(chunk: bytes) -> Dict[str, Any]:
     }
 
 
-def format_slot_line(slot_idx: int, chunk: bytes) -> str:
+def format_slot_line(
+    slot_idx: int,
+    chunk: bytes,
+    aliases: Optional[Dict[str, str]] = None,
+) -> str:
     mode = chunk[0]
     mode_name = MODE_NAMES.get(mode, f"0x{mode:02x}")
     c1, c2, c3, c4 = (chunk[1 + i * 3 : 4 + i * 3].hex() for i in range(4))
@@ -429,23 +526,30 @@ def format_slot_line(slot_idx: int, chunk: bytes) -> str:
     leds = chunk[15]
     name = SLOT_NAMES.get(slot_idx, f"slot{slot_idx}")
     src = f"pal({n_colors})" if flags["use_palette"] else "rainbow"
+    alias_suffix = ""
+    if aliases and name in aliases and aliases[name].strip():
+        alias_suffix = f" [{aliases[name].strip()}]"
     return (
         f"  {name:<6} (slot {slot_idx:2d}) | mode=0x{mode:02x} ({mode_name:<10}) | "
         f"{src:<7} #{c1},#{c2},#{c3},#{c4} | "
         f"spd={SPEED_NAMES.get(flags['speed'], '?'):<6} bri={flags['brightness']}/5 "
         f"dir={DIRECTION_NAMES.get(flags['direction'], '?'):<5} sync={flags['global_sync']} | "
-        f"leds={leds}"
+        f"leds={leds}{alias_suffix}"
     )
 
 
-def format_report(buf: bytes | bytearray, show_empty: bool = False) -> str:
+def format_report(
+    buf: bytes | bytearray,
+    show_empty: bool = False,
+    aliases: Optional[Dict[str, str]] = None,
+) -> str:
     lines = [f"Report 0x{buf[0]:02x} (len={len(buf)}, persist={buf[289]}):"]
     for slot in range(NUM_SLOTS):
         off = 1 + slot * SLOT_SIZE
         chunk = bytes(buf[off : off + SLOT_SIZE])
         if not show_empty and all(b == 0 for b in chunk):
             continue
-        lines.append(format_slot_line(slot, chunk))
+        lines.append(format_slot_line(slot, chunk, aliases=aliases))
     return "\n".join(lines)
 
 
@@ -593,8 +697,8 @@ OpenRGB-Compatible Options:
   -ld, --list-detailed               List devices with zones, supported modes, and live state
   -lp, --list-profiles               List saved JSON profiles
   -d,  --device [0-9 | "name"]       Select device by index, name, or serial (default: 0)
-  -z,  --zone [0-3 | jargb1-3 | jaf | all]
-                                     Select zone (repeatable in one command for multi-zone updates)
+  -z,  --zone [0-3 | jargb1-3 | jaf | all | alias]
+                                     Select zone by index, header name, or user alias (repeatable)
   -m,  --mode [mode]                 Set hardware mode (off, wave, steady, flame, breathing,
                                      rainbow/color-ring, lightning, meteor, direct)
   -c,  --color [color,... | random]  Set 1-4 RGB colors: hex (FF0000, #FF0000, 0xFF0000, F00),
@@ -612,6 +716,9 @@ OpenRGB-Compatible Options:
 
 Hardware-Specific Options:
        --modes                       Show verified firmware mode table (0x00..0x0a)
+       --aliases                     List configured zone aliases (~/.config/jargb/zones.conf)
+       --alias ZONE=NAME             Set alias for jargb1-3/jaf (empty NAME clears it; repeatable)
+       --unset-alias ZONE            Remove alias for a zone
        --direction [right | left]    Animation direction (default: right)
        --rainbow                     Force internal rainbow gradient
        --palette                     Force custom RGB color palette
@@ -633,6 +740,7 @@ class ParsedCLI:
     list_devices: bool = False
     list_detailed: bool = False
     list_profiles: bool = False
+    list_aliases: bool = False
     show_modes: bool = False
     show_version: bool = False
     show_help: bool = False
@@ -644,22 +752,25 @@ class ParsedCLI:
     persist: bool = False
     dry_run: bool = False
     quiet: bool = False
+    alias_edits: List[Tuple[str, str]] = dataclasses.field(default_factory=list)
     actions: List[ZoneAction] = dataclasses.field(default_factory=list)
 
 
-def parse_cli(argv: Sequence[str]) -> ParsedCLI:
+def parse_cli(argv: Sequence[str], aliases: Optional[Dict[str, str]] = None) -> ParsedCLI:
     cfg = ParsedCLI()
     if not argv:
         cfg.show_help = True
         return cfg
 
     current: Optional[ZoneAction] = None
+    raw_zones: List[str] = []
 
     def ensure_action() -> ZoneAction:
         nonlocal current
         if current is None:
             current = ZoneAction(zone="all")
             cfg.actions.append(current)
+            raw_zones.append("all")
         return current
 
     i = 0
@@ -691,6 +802,16 @@ def parse_cli(argv: Sequence[str]) -> ParsedCLI:
             cfg.list_detailed = True
         elif arg in ("-lp", "--list-profiles"):
             cfg.list_profiles = True
+        elif arg == "--aliases":
+            cfg.list_aliases = True
+        elif arg == "--alias":
+            raw_val = get_val(arg)
+            if "=" not in raw_val:
+                raise ValueError(f"--alias expects ZONE=NAME (e.g. --alias jargb1=gpu), got '{raw_val}'")
+            z_raw, a_name = raw_val.split("=", 1)
+            cfg.alias_edits.append((z_raw, a_name))
+        elif arg == "--unset-alias":
+            cfg.alias_edits.append((get_val(arg), ""))
         elif arg == "--modes":
             cfg.show_modes = True
         elif arg in ("-d", "--device"):
@@ -709,9 +830,10 @@ def parse_cli(argv: Sequence[str]) -> ParsedCLI:
         elif arg in ("-q", "--quiet"):
             cfg.quiet = True
         elif arg in ("-z", "--zone"):
-            z = parse_zone(get_val(arg))
-            current = ZoneAction(zone=z)
+            z_raw = get_val(arg)
+            current = ZoneAction(zone=z_raw)
             cfg.actions.append(current)
+            raw_zones.append(z_raw)
         elif arg in ("-m", "--mode"):
             ensure_action().mode = parse_mode(get_val(arg))
         elif arg in ("-c", "--color"):
@@ -734,6 +856,12 @@ def parse_cli(argv: Sequence[str]) -> ParsedCLI:
         else:
             raise ValueError(f"Unknown argument: {argv[i]}")
         i += 1
+
+    # Resolve zone names (including aliases) once cfg.config_dir is finalized.
+    if cfg.actions and not cfg.alias_edits:
+        resolved_aliases = aliases if aliases is not None else load_zone_aliases(cfg.config_dir)
+        for act, raw_z in zip(cfg.actions, raw_zones):
+            act.zone = parse_zone(raw_z, aliases=resolved_aliases)
 
     return cfg
 
@@ -763,6 +891,48 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print_modes_table()
         return 0
     bundled = None if cfg.custom_config else BUNDLED_PRESET_DIR
+    try:
+        aliases = load_zone_aliases(cfg.config_dir)
+    except (OSError, ValueError) as e:
+        print(f"Error loading zone aliases: {e}", file=sys.stderr)
+        return 1
+
+    if cfg.alias_edits:
+        try:
+            for z_raw, a_name in cfg.alias_edits:
+                z_resolved = parse_zone(z_raw, aliases=aliases)
+                set_zone_alias(aliases, z_resolved, a_name)
+            saved_path = save_zone_aliases(cfg.config_dir, aliases)
+            for act in cfg.actions:
+                act.zone = parse_zone(act.zone, aliases=aliases)
+        except (ValueError, OSError) as e:
+            print(f"Error: {e}", file=sys.stderr)
+            return 2
+        if not cfg.quiet:
+            print(f"Saved zone aliases to {saved_path}")
+            summary = format_aliases_summary(aliases)
+            print(f"  {summary}" if summary else "  (no aliases configured)")
+        if (
+            not cfg.list_aliases
+            and not cfg.list_profiles
+            and not cfg.list_devices
+            and not cfg.list_detailed
+            and not cfg.profile_load
+            and not cfg.profile_save
+            and not cfg.actions
+        ):
+            return 0
+
+    if cfg.list_aliases:
+        print(f"Zone aliases ({zone_aliases_path(cfg.config_dir)}):")
+        any_alias = False
+        for z in PHYSICAL_ZONE_KEYS:
+            if aliases.get(z, "").strip():
+                print(f"  {z:<6} -> {aliases[z].strip()}")
+                any_alias = True
+        if not any_alias:
+            print("  (none configured — use `--alias jargb1=gpu` to add one)")
+        return 0
 
     if cfg.list_profiles:
         user_p, bundled_p = list_available_profiles(cfg.config_dir, bundled)
@@ -798,8 +968,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(f"  Serial:         {dev.serial}")
             print(f"  Modes:          {' '.join(verified_modes)}")
             print("  Zones:          'JARGB 1' 'JARGB 2' 'JARGB 3' JAF")
+            summary = format_aliases_summary(aliases)
+            if summary:
+                print(f"  Aliases:        {summary}")
             print("  Current State:")
-            for line in format_report(buf).splitlines():
+            for line in format_report(buf, aliases=aliases).splitlines():
                 print(f"  {line}")
         return 0
 
@@ -829,13 +1002,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 1
 
     if not changed:
-        print(format_report(buf))
+        print(format_report(buf, aliases=aliases))
         return 0
 
     buf[289] = 0x01 if cfg.persist else 0x00
     if not cfg.quiet:
         print(f"Device: {dev.path} ({dev.name})")
-        print(format_report(buf))
+        print(format_report(buf, aliases=aliases))
     if cfg.dry_run:
         if not cfg.quiet:
             print("[dry-run] Not writing to device.")

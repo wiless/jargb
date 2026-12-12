@@ -59,6 +59,7 @@ type DeviceMetadata struct {
 	Serial      string
 	Modes       []string
 	Zones       []ZoneDef
+	Aliases     map[string]string
 	States      map[string]ZoneState
 }
 
@@ -202,9 +203,10 @@ func ParseDetailedOutput(out string) ([]DeviceMetadata, error) {
 			if m := reDeviceHeader.FindStringSubmatch(line); m != nil {
 				idx, _ := strconv.Atoi(m[1])
 				devices = append(devices, DeviceMetadata{
-					Index:  idx,
-					Name:   strings.TrimSpace(m[2]),
-					States: make(map[string]ZoneState),
+					Index:   idx,
+					Name:    strings.TrimSpace(m[2]),
+					Aliases: make(map[string]string),
+					States:  make(map[string]ZoneState),
 				})
 				cur = &devices[len(devices)-1]
 				continue
@@ -232,6 +234,22 @@ func ParseDetailedOutput(out string) ([]DeviceMetadata, error) {
 				key := NormalizeZoneKey(label)
 				if key != "" {
 					cur.Zones = append(cur.Zones, ZoneDef{Key: key, Label: label})
+				}
+			}
+		case strings.HasPrefix(trimmed, "Aliases:"):
+			rawAliases := strings.TrimSpace(strings.TrimPrefix(trimmed, "Aliases:"))
+			for _, part := range strings.Split(rawAliases, ",") {
+				k, v, ok := strings.Cut(part, "=")
+				if !ok {
+					continue
+				}
+				key := NormalizeZoneKey(k)
+				val := strings.TrimSpace(v)
+				if key != "" && val != "" {
+					if cur.Aliases == nil {
+						cur.Aliases = make(map[string]string)
+					}
+					cur.Aliases[key] = val
 				}
 			}
 		default:

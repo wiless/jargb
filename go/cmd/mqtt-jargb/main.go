@@ -7,12 +7,14 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
+	"github.com/wiless/jargb/go/pkg/mysticlight"
 )
 
 type pahoPublisher struct {
@@ -59,6 +61,16 @@ func envDuration(key string, fallback time.Duration) time.Duration {
 	return d
 }
 
+func defaultJargbConfigDir() string {
+	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
+		return filepath.Join(xdg, "jargb")
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".config", "jargb")
+	}
+	return ""
+}
+
 func resolveDeviceIdentity(hostname, overrideID, overrideName string, meta DeviceMetadata) (deviceID, deviceName string) {
 	deviceID = strings.TrimSpace(overrideID)
 	if deviceID == "" {
@@ -101,6 +113,7 @@ func main() {
 	discoveryPrefix := flag.String("discovery-prefix", envStr("MQTT_DISCOVERY_PREFIX", "homeassistant"), "Home Assistant MQTT discovery prefix (env: MQTT_DISCOVERY_PREFIX)")
 	baseTopic := flag.String("base-topic", envStr("MQTT_BASE_TOPIC", "jargb"), "Base MQTT topic prefix (env: MQTT_BASE_TOPIC)")
 	jargbBin := flag.String("jargb-bin", envStr("JARGB_BIN", "jargb"), "Path to jargb binary (env: JARGB_BIN)")
+	configDir := flag.String("config-dir", envStr("JARGB_CONFIG_DIR", defaultJargbConfigDir()), "Directory containing zones.conf aliases (env: JARGB_CONFIG_DIR)")
 	deviceSel := flag.String("device", envStr("JARGB_DEVICE", ""), "Device selector passed to jargb -d (env: JARGB_DEVICE)")
 	deviceID := flag.String("device-id", envStr("MQTT_DEVICE_ID", ""), "Override MQTT/HA device ID (env: MQTT_DEVICE_ID)")
 	deviceName := flag.String("device-name", envStr("MQTT_DEVICE_NAME", ""), "Override HA device display name (env: MQTT_DEVICE_NAME)")
@@ -174,6 +187,13 @@ func main() {
 
 	resolvedDeviceID, resolvedDeviceName := resolveDeviceIdentity(hostname, *deviceID, *deviceName, meta)
 
+	var zoneAliases map[string]string
+	if loadedAliases, aliasErr := mysticlight.LoadZoneAliases(*configDir); aliasErr != nil {
+		log.Printf("Warning: failed to load zone aliases from %s: %v", *configDir, aliasErr)
+	} else if len(loadedAliases) > 0 {
+		zoneAliases = loadedAliases.ToStringMap()
+	}
+
 	bridgeCfg := BridgeConfig{
 		DiscoveryPrefix: *discoveryPrefix,
 		BaseTopic:       *baseTopic,
@@ -182,6 +202,7 @@ func main() {
 		IncludeAll:      *includeAll,
 		PollInterval:    *pollInterval,
 		Verbose:         *verbose,
+		ZoneAliases:     zoneAliases,
 	}
 
 	pub := &pahoPublisher{timeout: 10 * time.Second}
